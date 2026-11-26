@@ -49,6 +49,7 @@ Choose a watershed source, then click the map or search by name:
 | **CEF Human Disturbance – 2021** | Human disturbance footprint from the provincial Cumulative Effects Framework. |
 | **Stream Profile** | Longitudinal profiles of the named streams in the watershed. |
 | **Water Allocations** | Water rights licences and water approval points. |
+| **Groundwater** | Mapped aquifers (area and % of watershed), GWELLS wells (density, depth, depth to water, yield), lithology by depth, pumping tests and aquifer parameters, and well capture zones. |
 | **ClimateBC** | Mean annual precipitation, temperature and climatic moisture deficit (1991–2020) plus CMIP6 projections. |
 | **Snow Remote Sensing** | Snow-cover timing from a multi-sensor (MODIS / VIIRS / Landsat) composite, 2001–2023. |
 | **Landslide Zonation** | Landslide susceptibility from slope (GLO-30) and precipitation (ClimateBC). |
@@ -56,7 +57,51 @@ Choose a watershed source, then click the map or search by name:
 
 ### 3. Explore the map and download the report
 
+The map has two drawing tools in the top-left corner:
+
+- **Profile Tool**: draw a line to get an elevation profile (lidar where available).
+- **Groundwater**: a well log cross-section, described below.
+
+A **How to use** tab in the app walks through the interface, the report modules and both map tools with annotated screenshots.
+
 The map also has reference layers you can switch on (lidar hillshades, BC streams/roads/place names, WSC stations, the provincial landslide inventory), a measure tool, and PDF export of the current view. Each report can be downloaded as a PDF.
+
+### 4. Groundwater
+
+Groundwater appears in two places: the **Groundwater** report module, which summarises a watershed, and the **Groundwater** map tool, which draws a cross-section along a line.
+
+#### Groundwater report module
+
+Tick **Groundwater** under report modules. The watershed is clipped against the GWELLS and aquifer tables in PostGIS, and the result appears in a **Groundwater** tab, on the map and in the PDF report.
+
+| Output | What it shows |
+|---|---|
+| Key numbers | Number of wells, wells per km², share of the watershed over a mapped aquifer, capture zones and pumping tests. |
+| Aquifers | Each mapped aquifer that overlaps the watershed: name, type (material, subtype), productivity, vulnerability, demand, area inside the watershed and % of watershed. Overlaps between aquifers are counted only once in the total coverage. |
+| Wells | Statistics (n, min, median, mean, max) for well depth, depth to water (static water level), yield and depth to bedrock. There are also histograms and wells drilled per decade. |
+| Lithology | Material by depth (clay, silt, sand, gravel, till, bedrock, …) from the well logs, classified from the driller's descriptions. |
+| Pumping tests | Summary of tests in the watershed: transmissivity, hydraulic conductivity, storativity and specific capacity. |
+| Capture zones | Well capture zones (wellhead protection areas) that overlap the watershed. |
+| Map layers | GW Aquifers, GW Wells (coloured by unconsolidated / bedrock / unknown), GW Capture Zones and GW Pumping Tests. Each can be turned on or off in the layer control. Watersheds with more than 4,000 wells use clustered points. |
+
+GWELLS records depths in feet and yields in US gpm. The app converts them to metres and L/s.
+
+#### Groundwater map tool (well log cross-section)
+
+1. Click **Groundwater** on the map. Every well in the GWELLS database (~130,000) appears on the map as a WebGL point layer, coloured by well type. The layer loads once per session (about 1–2 s) and is hidden again when you close the tool.
+2. Click to add points along a line (up to 50 km), then click the last point again to finish. Esc cancels.
+3. Wells within the **buffer** (default 50 m, up to 5 km; editable in the panel) are projected onto the line, keeping their offset from it. If there are more than 300 wells in the buffer, the 300 closest to the line are kept.
+4. The cross-section shows:
+   - the ground profile (MRDEM-30 DTM, with Copernicus GLO-30 as a fallback),
+   - each well as a column of lithology coloured by material, with hollow bars for wells without a log,
+   - screen intervals,
+   - depth to bedrock,
+   - static water level,
+   - mapped aquifers along the line, labelled by aquifer ID,
+   - well heads, in red where a pumping test exists.
+5. Hover over a well to highlight it on the map. Click it to open the details panel: well record, lithology, screens and pumping tests. You can also download the cross-section wells as CSV.
+
+Screen intervals are not in the database. They are fetched live from the GWELLS API for the wells shown, in batches with a cap, and cached for the session. Lines with no wells, and lines that are too long, show a message instead of a plot.
 
 ---
 
@@ -79,6 +124,9 @@ The map also has reference layers you can switch on (lidar hillshades, BC stream
 | Snow | MODIS Terra/Aqua, VIIRS, Landsat composite |
 | Imagery | USGS Landsat Collection 2 L2; ESA Copernicus Sentinel-2 L2A; Hansen Global Forest Change Landsat tiles |
 | Landslide inventory | Landslides v14 (Brideau et al. 2026) |
+| Wells, lithology, pumping tests | [GWELLS – Ground Water Wells](https://catalogue.data.gov.bc.ca/dataset/ground-water-wells), [Ground Water Wells Aquifer Parameters / Pumping Tests](https://catalogue.data.gov.bc.ca/dataset/f88bf3aa-de63-4a81-8c6b-7db0c73dc65b) – BC Data Catalogue; screens from the [GWELLS API](https://apps.nrs.gov.bc.ca/gwells/) |
+| Aquifers and capture zones | [Ground Water Aquifers](https://catalogue.data.gov.bc.ca/dataset/ground-water-aquifers) and well capture zones – BC Data Catalogue |
+| Cross-section ground profile | NRCan [MRDEM-30](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da) DTM (fallback: Copernicus GLO-30) |
 
 ---
 
@@ -100,6 +148,8 @@ These are always as current as the provider. **No database needed.**
 | World imagery / topo basemaps | Esri tiles |
 | Landsat 2000 / 2021 basemaps | Hansen Global Forest Change tiles |
 | Lidar hillshades | WMTS – `geoserver.watershedbc.ca` |
+| Well screen intervals (Groundwater map tool) | GWELLS API – `apps.nrs.gov.bc.ca/gwells/api/v2` |
+| MRDEM-30 DTM (Groundwater cross-section) | NRCan COG – `canelevation-dem.s3.ca-central-1.amazonaws.com` |
 
 ### 🔵 Cloud-optimized rasters: public, read in place
 
@@ -124,6 +174,7 @@ Large vector layers are loaded into a PostGIS database so they can be clipped to
 | `dra` | Digital Road Atlas | `getData_DRA.R` |
 | `bc_cef_2021` | CEF human disturbance | `getData_CEF.R` |
 | `dams` | Dams | <!-- TODO --> |
+| `gw_aquifer`, `gw_capture`, `gw_gwells`, `gw_lithology`, `gw_gwells_tests` | Aquifers, well capture zones, GWELLS wells, well lithology, pumping tests and aquifer parameters (screen intervals are read live from the GWELLS API) | `functions_sync/load_groundwater.R` (tests table + indexes) |
 | `usage` | Anonymous app usage log (sessions, reports run) | the app itself |
 
 ---
@@ -214,6 +265,11 @@ functions_app/            App components
   app_5_leaflet.R         Base map, layers, lidar control
   app_7_tooltips.R        Help text and disclaimer
   app_8_report.R          Report generation
+  app_9_lidar_profile.R   Profile Tool (elevation profile along a line)
+  app_12_groundwater.R    Groundwater report module + well log cross-section tool
+  app_13_guide.R          "How to use" tab (annotated screenshots)
+functions_guide/          make_guide_screenshots.R: rebuilds the guide screenshots (www/images/guide/) from the running app
+functions_sync/           Database sync scripts (load_groundwater.R: pumping tests + gw_* indexes)
 functions_report/         PDF report template (report.Rmd)
 functions_prep/           Scripts that build the PostGIS tables from public data
 functions_monitoring/     Usage statistics (Usage tab)
