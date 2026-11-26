@@ -165,6 +165,14 @@ add_profile_tool <- function(map) {
 # Panel below the map; empty until a line has been drawn
 profile_panel_ui <- uiOutput("profile_panel")
 
+# Record plotly events that a plot registers with event_register() before the plot is
+# drawn. event_data() warns "not registered" when its check (after a flush) runs before the
+# plot exists, e.g. a plot inside renderUI. Same record plotly keeps (register_plot_events).
+plotly_events_registered <- function(session, source, events) {
+  ud <- session$userData
+  ud$plotlyShinyEventIDs <- unique(c(ud$plotlyShinyEventIDs, paste(events, source, sep = "-")))
+}
+
 lidar_profile_server <- function(input, output, session, map_id = "mymap") {
   prof <- reactiveVal(NULL)
   snow <- reactiveVal(NULL)   # snow metrics at the same sample points (app_10), NULL off-grid
@@ -182,6 +190,7 @@ lidar_profile_server <- function(input, output, session, map_id = "mymap") {
     z <- withProgress(message = "Reading elevations...", value = 0,
                       tryCatch(lidar_profile(ln, function(i, n) setProgress(i / n, detail = sprintf("tile %d of %d", i, n))),
                                error = function(e) { message("Profile failed: ", e$message); NULL }))
+    track_event(session, "profile", if (is.null(z)) "failed" else "ok", list(km = round(km, 2)))
     if (is.null(z)) {
       showNotification("Couldn't read elevations along this line.", type = "warning")
       session$sendCustomMessage("profile_clear", TRUE)
@@ -256,16 +265,18 @@ lidar_profile_server <- function(input, output, session, map_id = "mymap") {
       event_register("plotly_unhover")
   })
 
-  # Hover along the profile → marker at that spot on the map. suppressWarnings: plotly
-  # warns "not registered" while the plot doesn't exist yet (before the first line)
-  observeEvent(suppressWarnings(event_data("plotly_hover", source = "profile")), {
+  # Hover along the profile → marker at that spot on the map. The plot registers these
+  # events, but only once it's drawn (inside renderUI, a flush after event_data() checks),
+  # so they're recorded up front to stop plotly's "not registered" warning
+  plotly_events_registered(session, "profile", c("plotly_hover", "plotly_unhover"))
+  observeEvent(event_data("plotly_hover", source = "profile"), {
     h <- event_data("plotly_hover", source = "profile"); z <- prof(); req(h, z)
     row <- z[z$pt == h$customdata[1], ][1, ]
     leafletProxy(map_id) %>% clearGroup("profile_hover") %>%
       addCircleMarkers(row$lon, row$lat, radius = 6, color = "white", weight = 2,
                        fillColor = "#d7301f", fillOpacity = 1, group = "profile_hover")
   })
-  observeEvent(suppressWarnings(event_data("plotly_unhover", source = "profile")), {
+  observeEvent(event_data("plotly_unhover", source = "profile"), {
     leafletProxy(map_id) %>% clearGroup("profile_hover")
   })
 
