@@ -11,6 +11,8 @@ source("functions_app/app_8_report.R")
 source("functions_app/app_9_lidar_profile.R")
 source("functions_app/app_10_snow.R")
 source("functions_app/app_11_stations.R")
+source("functions_app/app_12_groundwater.R")
+source("functions_app/app_13_guide.R")
 source("functions_monitoring/usage.R")
 
 
@@ -100,7 +102,7 @@ BASE_GROUPS    <- c("BC Basemap","WorldImagery","WorldTopoMap")
 REF_OVERLAYS   <- c(LS_GROUP)
 # Layers added by a run; cleared on each new selection/run
 RESULT_GROUPS  <- c("Sub-basins","FWA Wetland","FWA Lake","FWA Glacier","Glacier 1985","Glacier 2021",
-                    "Fire","Cutblock","Roads","Water Rights","Water Approvals")
+                    "Fire","Cutblock","Roads","Water Rights","Water Approvals", GW_GROUPS)
 
 # Display-only simplification (~10 m) before sending result geometry to the browser;
 # analysis and downloads keep the full-resolution objects
@@ -278,7 +280,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
   tagList(useShinyjs(),
           disconnectMessage(text = "Your session timed out or lost its connection. Reload to return to your selected watershed.",
                             refresh = "Reload"),
-          navbarPage(theme = "css/wrsl.css",
+          # ?v= changes whenever the file does, so browsers don't keep a stale cached copy
+          navbarPage(theme = paste0("css/wrsl.css?v=", as.integer(file.mtime("www/css/wrsl.css"))),
                      title = tags$img(src = "images/watershedbc-wordmark.svg", class = "navbar-logo",
                                       style = "max-height:30px;", alt = "watershedBC"),
                      windowTitle = "watershedBC",
@@ -397,7 +400,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                 ),
                                                 choices  = c("Streamflow and Freshwater", "Forest Disturbance",
                                                              "CEF Human Disturbance - 2021", "Stream Profile",
-                                                             "Water Allocations", "ClimateBC",
+                                                             "Water Allocations", "Groundwater", "ClimateBC",
                                                              "Snow Remote Sensing", "Landslide Zonation", "Satellite Imagery"
                                                 )),
                                               
@@ -428,6 +431,11 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                                           "within the watershed from the BC Water Licensing system. "),
                                                            placement = "right", trigger = "hover"),
                                               
+                                              radioTooltip(id = "run_modules", choice = "Groundwater",
+                                                           title = paste0("Mapped aquifers, water wells (GWELLS), lithology, pumping tests and well capture zones ",
+                                                                          "within the watershed. For well logs along a line, use the Groundwater tool on the map."),
+                                                           placement = "right", trigger = "hover"),
+
                                               radioTooltip(id = "run_modules", choice = "ClimateBC",
                                                            title = paste0("Extracts watershed-averaged climate normals for four periods (1961–1990 to 1991–2020) ",
                                                                           "and future projections under SSP1-2.6, SSP2-4.5, SSP3-7.0, and SSP5-8.5 scenarios from ",
@@ -471,6 +479,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                               
                                               map_toolbar,
                                               profile_panel_ui,
+                                              gwxs_ui("gwxs"),
                                               # NOTE: "Delineation on map click" checkbox removed.
                                               # Clicking the map now triggers a confirmation pop-up automatically.
                                               
@@ -514,6 +523,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                                    htmlOutput("text_plot_auth"),
                                                                    br(), br()
                                                           ),
+                                                          # ── Groundwater ──────────────────────────────────────────────────####
+                                                          tabPanel("Groundwater", gwws_ui("gwws")),
                                                           # ── Stream Profile ───────────────────────────────────────────────####
                                                           tabPanel("Stream Profile",
                                                                    br(),
@@ -604,6 +615,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                               ) # end tabsetPanel
                                 )   # end column width=10
                               )),
+                     tabPanel(title = "How to use", value = "guide", guide_ui()),
                      tabPanel(title = "Disclaimer", HTML(tooltip_startup_popup)),
                      
                      tabPanel(title = "Usage",
@@ -660,7 +672,9 @@ server <- function(input, output, session) {
   lidar_profile_server(input, output, session)
   snow_server(input, output, session)
   station_networks_server(input, output, session)
-  
+  gwxs_server("gwxs")              # well log cross-section tool (app_12)
+  gw_ws <- gwws_server("gwws")     # groundwater report section (app_12)
+
   # 0. Module tab map ───────────────────────────────────────────────────────────── ####
   MODULE_TABS <- c(
     "Streamflow and Freshwater"    = "Streamflow & Freshwater",
@@ -668,6 +682,7 @@ server <- function(input, output, session) {
     "CEF Human Disturbance - 2021" = "CEF Human Disturbance",
     "Stream Profile"               = "Stream Profile",
     "Water Allocations"            = "Water Allocations",
+    "Groundwater"                  = "Groundwater",
     "ClimateBC"                    = "ClimateBC",
     "Snow Remote Sensing"          = "Snow Remote Sensing",
     "Landslide Zonation"           = "Landslide Zonation",
@@ -728,13 +743,14 @@ server <- function(input, output, session) {
     setBookmarkExclude(c("btn_confirm_delineate", "zoom_to_button", "run_button", "ls_load",
                          "psql_zoom_to_name", "plot_discharge_site_sel",
                          "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load",
-                         grep("^mymap_|^plotly_|^\\.clientValue", names(input), value = TRUE)))
+                         grep("^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-", names(input), value = TRUE)))
     session$doBookmark()
   }
   
   output$mymap <- renderLeaflet({
     initial_map %>%
       add_profile_tool() %>%
+      gwxs_add_tool("gwxs") %>%
       add_snow_tool() %>%
       add_station_networks() %>%
       add_landslides() %>%
@@ -760,6 +776,7 @@ server <- function(input, output, session) {
   observeEvent(input$mymap_click, {
     
     if (isTRUE(input$profile_mode)) return()   # drawing an elevation profile line
+    if (isTRUE(input[["gwxs-mode"]])) return() # drawing a well cross-section line
     if (isTRUE(input$snow_mode))    return()   # Snow layer on: clicks show snow values
     point <- input$mymap_click
     pending_click(list(lat = point$lat, lng = point$lng))
@@ -948,7 +965,7 @@ server <- function(input, output, session) {
         bbbb <- st_bbox(bas_4326)
         leafletProxy("mymap") %>% leaflet::clearGroup("Watershed")
         leafletProxy("mymap") %>%
-          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>%
+          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>%
           addPolygons(data = bas_4326, weight = 2, fillOpacity = 0,
                       color = "blue", group = "Watershed") %>%
           fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]])
@@ -1006,7 +1023,7 @@ server <- function(input, output, session) {
         bbbb <- st_bbox(bas4326)
         leafletProxy("mymap") %>% leaflet::clearGroup("Watershed")
         leafletProxy("mymap") %>%
-          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>%
+          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>%
           addPolygons(data = bas4326, fillOpacity = 0, weight = 2, color = "blue", group = "Watershed") %>%
           fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]])
         
@@ -2122,7 +2139,15 @@ server <- function(input, output, session) {
             )})
             
           } # end Satellite Imagery
-          
+
+          # GROUNDWATER (module in app_12_groundwater.R) ─────────────────────────────────####
+
+          if ("Groundwater" %in% input$run_modules) {
+            showTab(inputId = "module_tabs", target = "Groundwater")
+            incProgress(1, detail = "Groundwater")
+            gw_ws$run(new_ws2)
+          }
+
           # UPDATE LEAFLET MAP ───────────────────────────────────────────────────────────####
           
           incProgress(1, detail = "Update map")
@@ -2133,7 +2158,7 @@ server <- function(input, output, session) {
           # (The watershed outline is already on the map from the selection step.)
           map_proxy <- leafletProxy("mymap") %>%
             clearGroup(RESULT_GROUPS) %>%
-            removeControl("legend_points") %>% removeControl("legend_polygons")
+            removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw")
 
           if ("Forest Disturbance" %in% input$run_modules) {
             dra_map <- map_simplify(dra)
@@ -2189,6 +2214,8 @@ server <- function(input, output, session) {
             }
           }
 
+          if ("Groundwater" %in% input$run_modules) gw_ws$add_to_map(map_proxy)
+
           map_proxy %>%
             addLayersControl(
               baseGroups    = BASE_GROUPS,
@@ -2239,7 +2266,9 @@ server <- function(input, output, session) {
               gg_map_static <- gg_map_static +
                 geom_point(data = wap, aes(lon, lat), colour = "blue", size = 1.5, shape = 16)
           }
-          
+
+          if ("Groundwater" %in% input$run_modules) gg_map_static <- gw_ws$add_to_static(gg_map_static)
+
           gg_map_static <- gg_map_static +
             annotation_scale(location = "bl") +
             annotation_north_arrow(location = "tr", style = north_arrow_minimal()) +
@@ -2475,6 +2504,9 @@ server <- function(input, output, session) {
                 # ── Water Allocations ──────────────────────────────────────────────────
                 water_auth    = mod("Water Allocations", water_auth),
                 gg_water_auth = mod("Water Allocations", gg_water_auth),
+
+                # ── Groundwater ────────────────────────────────────────────────────────
+                gw_pages = mod("Groundwater", gw_ws$report()),
                 
                 # ── ClimateBC ──────────────────────────────────────────────────────────
                 gg_mat      = mod("ClimateBC", gg_mat),
