@@ -23,7 +23,9 @@ profile_tiles <- function(line_ll) {
   }
   lidar <- bind_rows(lapply(feats, function(f) {
     if (is.null(f$assets$dem$href)) return(NULL)
-    data.frame(source = paste("Lidar", substr(f$properties$datetime %||% "", 1, 4)),
+    data.frame(source = if (isTRUE(f$properties[["lidarbc:datetime_unknown"]])) "Lidar 2 m mosaic (date unknown)"
+               else paste("Lidar", substr(f$properties$datetime %||% "", 1, 4)),
+               # data.frame(source = paste("Lidar", substr(f$properties$datetime %||% "", 1, 4)),
                href = f$assets$dem$href,
                xmin = f$bbox[[1]], ymin = f$bbox[[2]], xmax = f$bbox[[3]], ymax = f$bbox[[4]])
   }))
@@ -94,7 +96,8 @@ add_profile_tool <- function(map) {
         onAdd: function() {
           var d = L.DomUtil.create('div', 'leaflet-bar');
           d.innerHTML = '<a href=\"#\" role=\"button\" title=\"Elevation profile: click along a line, click the last point again to finish\" ' +
-                        'style=\"font-size:15px;\"><i class=\"fa fa-chart-area\"></i></a>';
+                        'style=\"width:auto; padding:0 8px; white-space:nowrap; font-size:12px; font-weight:bold;\">' +
+                        '<i class=\"fa fa-chart-area\" style=\"font-size:15px; margin-right:5px;\"></i>Profile Tool</a>';
           L.DomEvent.disableClickPropagation(d);
           L.DomEvent.on(d.firstChild, 'click', function(e) { L.DomEvent.preventDefault(e); drawing ? stop() : start(); });
           return d;
