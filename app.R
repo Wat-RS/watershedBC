@@ -14,6 +14,7 @@ source("functions_app/app_11_stations.R")
 source("functions_app/app_12_groundwater.R")
 source("functions_app/app_13_guide.R")
 source("functions_monitoring/usage.R")
+source("functions_monitoring/usage_events.R")
 
 
 # Remote (S3 /vsicurl) raster reads: don't let GDAL list the bucket "directory" on every open,
@@ -292,7 +293,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                        tags$script(HTML("document.addEventListener('DOMContentLoaded', function(){
                                         if (window.innerWidth < 768) document.body.classList.add('side-collapsed'); });")),
                        tags$link(rel = "icon", href = "images/watrs-favicon.png"),
-                       session_countdown_js),
+                       session_countdown_js,
+                       tags$script(src = "js/track.js")),
                      tags$style(HTML(".table-scroll {max-height: 200px; overflow-y: auto;}
                               .nav-tabs > li > a { font-size: 13px; padding: 6px 10px; }
                               .caption-box { background: #f8f9fa; border-left: 4px solid #337ab7;
@@ -624,7 +626,10 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                               plotOutput("usage_visits", width = 800, height = 400) %>% withSpinner(color = "steelblue"),
                                               plotOutput("usage_recent", width = 800, height = 800) %>% withSpinner(color = "steelblue"),
                                               plotOutput("usage_top",    width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue")))),
+                                              plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue"),
+                                              plotOutput("usage_features", width = 800, height = 500) %>% withSpinner(color = "steelblue"),
+                                              plotOutput("usage_daily",    width = 800, height = 400) %>% withSpinner(color = "steelblue"),
+                                              plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue")))),
                      
                      navbarMenu("Other experimental apps",
                                 HTML("<a href='http://bcgov-env.shinyapps.io/nbchydro/' target='_blank'>Northern BC Hydrology Research</a>"),
@@ -669,6 +674,9 @@ caption <- function(...) {
 
 server <- function(input, output, session) {
   
+  # Detailed usage events (www/js/track.js + functions_monitoring/usage_events.R)
+  session$userData$track <- usage_events_server(input, session)
+
   lidar_profile_server(input, output, session)
   snow_server(input, output, session)
   station_networks_server(input, output, session)
@@ -973,6 +981,7 @@ server <- function(input, output, session) {
         tictoc <- toc(quiet = TRUE)$callback_msg
         output$ws_run <- renderText({ tictoc })
         
+        track_event(session, "watershed", new_ws()$gnis_name, list(area_km2 = round(new_ws()$area_km2, 1), source = basin_source()))
         dbWriteTable(conn, "usage",
                      data.frame(date_time        = as.character(session_start),
                                 session_token    = session_token,
@@ -1029,6 +1038,7 @@ server <- function(input, output, session) {
         
         tictoc <- toc()$callback_msg
         output$ws_run <- renderText({ tictoc })
+        track_event(session, "watershed", new_ws()$gnis_name, list(area_km2 = round(new_ws()$area_km2, 1), source = basin_source()))
         dbWriteTable(conn, "usage",
                      data.frame(date_time       = as.character(session_start),
                                 session_token   = session_token,
@@ -2540,6 +2550,7 @@ server <- function(input, output, session) {
           output$ws_selection_pred_time <- renderText({ "Processing complete! ✓" })
           updateTabsetPanel(session, "module_tabs", selected = "Overview")
           
+          track_event(session, "report_run", new_ws()$gnis_name, list(modules = as.list(input$run_modules), time = time, area_km2 = round(new_ws()$area_km2, 1)))
           dbWriteTable(conn, "usage",
                        data.frame(date_time=as.character(session_start), session_token=session_token,
                                   gnis_name=new_ws()$gnis_name, gnis_id=new_ws()$gnis_id,
@@ -2586,6 +2597,10 @@ server <- function(input, output, session) {
   output$usage_recent <- renderPlot({ usage_plots()$recent })
   output$usage_top    <- renderPlot({ usage_plots()$top    })
   output$usage_total  <- renderPlot({ usage_plots()$total  })
+  usage_event_plots <- reactive(make_usage_event_plots())
+  output$usage_features <- renderPlot({ req(usage_event_plots()$features) })
+  output$usage_daily    <- renderPlot({ req(usage_event_plots()$daily) })
+  output$usage_controls <- renderPlot({ req(usage_event_plots()$top) })
   
 }
 
