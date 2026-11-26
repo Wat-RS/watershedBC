@@ -535,10 +535,14 @@ gwxs_server <- function(id, map_id = "mymap") {
         tryCatch(gwxs_compute(ln, buffer, prof, function(d) { i <<- i + 1; setProgress(i / 6, detail = d) }),
                  error = function(e) { message("Cross-section failed: ", conditionMessage(e)); NULL })
       })
+      km <- round(as.numeric(st_length(ln)) / 1000, 2)
       if (is.null(r)) {
+        track_event(session, "xsection", "failed", list(km = km, buffer_m = buffer))
         showNotification("Couldn't build the cross-section for this line.", type = "error")
         return()
       }
+      track_event(session, "xsection", if (is.null(prof)) "new" else "rebuffer",
+                  list(km = km, buffer_m = buffer, wells = nrow(r$wells), capped = isTRUE(r$capped)))
       if (r$capped) showNotification(sprintf("More than %d wells in the buffer: showing the %d nearest the line.",
                                              GWXS_MAX_WELLS, GWXS_MAX_WELLS), type = "warning")
       if (!r$screens_ok) showNotification("GWELLS API didn't answer: screens are not shown.", type = "warning")
@@ -642,7 +646,9 @@ gwxs_server <- function(id, map_id = "mymap") {
 
     output$plot <- renderPlotly({ r <- res(); req(r); gwxs_plot(r, source = src) })
 
-    observeEvent(suppressWarnings(event_data("plotly_click", source = src)), {
+    # Events gwxs_plot() registers, recorded up front (see plotly_events_registered())
+    plotly_events_registered(session, src, c("plotly_click", "plotly_hover", "plotly_unhover"))
+    observeEvent(event_data("plotly_click", source = src), {
       ev <- event_data("plotly_click", source = src); r <- res()
       cd <- unlist(ev$customdata)
       if (length(cd) && grepl("^w:", cd[[1]])) {
@@ -653,7 +659,7 @@ gwxs_server <- function(id, map_id = "mymap") {
         if (min(d) < max(r$len * 0.02, 50)) sel(r$wells$well_tag_number[which.min(d)])
       }
     })
-    observeEvent(suppressWarnings(event_data("plotly_hover", source = src)), {
+    observeEvent(event_data("plotly_hover", source = src), {
       cd <- event_data("plotly_hover", source = src)$customdata; r <- res(); req(r, length(cd))
       cd <- cd[[1]]; req(length(cd) == 1, !is.na(cd))
       pt <- if (grepl("^w:", cd)) r$wells[r$wells$well_tag_number == as.integer(sub("^w:", "", cd)), c("lon", "lat")]
@@ -663,7 +669,7 @@ gwxs_server <- function(id, map_id = "mymap") {
         addCircleMarkers(pt$lon[1], pt$lat[1], radius = 7, color = "white", weight = 2,
                          fillColor = "#d7301f", fillOpacity = 1, group = "gwxs_hover")
     })
-    observeEvent(suppressWarnings(event_data("plotly_unhover", source = src)), {
+    observeEvent(event_data("plotly_unhover", source = src), {
       map() %>% clearGroup("gwxs_hover")
     })
 
