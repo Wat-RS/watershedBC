@@ -1,0 +1,144 @@
+# ── Detailed usage events ───────────────────────────────────────────────────
+# Everything people do in the app, one row per action, in usage_events. The browser
+# (www/js/track.js) queues actions and sends them as one batch every ~30 s; each batch is
+# written with a single INSERT, so tracking costs one small query per active session per
+# half minute. Server-side events (cross-sections, profiles, report runs) go into a
+# per-session buffer that's written with the next browser batch and when the session ends.
+# The older `usage` table (app opens, watershed selections, report runs) is unchanged.
+
+USAGE_EVENTS_MAX_BATCH <- 500       # rows accepted per batch
+USAGE_EVENTS_MAX_CHARS <- 400000    # size of one batch, as JSON
+
+# Created on first start, so no manual migration is needed (also in functions_sync/setup_db.R)
+usage_events_ready <- tryCatch({
+  if (!DBI::dbExistsTable(conn, "usage_events")) {   # checked first: IF NOT EXISTS prints NOTICEs
+  dbExecute(conn, "CREATE TABLE IF NOT EXISTS usage_events (
+      id bigserial PRIMARY KEY,
+      ts timestamptz NOT NULL,
+      session_token text NOT NULL,
+      event text NOT NULL,
+      target text,
+      detail jsonb)")
+  dbExecute(conn, "CREATE INDEX IF NOT EXISTS usage_events_event_ts_idx ON usage_events (event, ts)")
+  dbExecute(conn, "CREATE INDEX IF NOT EXISTS usage_events_session_idx ON usage_events (session_token)")
+  }
+  TRUE
+}, error = function(e) {
+  # e.g. a read-only role without CREATE: the table must then be made by setup_db.R
+  ok <- tryCatch(DBI::dbExistsTable(conn, "usage_events"), error = function(e) FALSE)
+  if (!ok) message("usage_events unavailable, detailed usage tracking is off: ", conditionMessage(e))
+  ok
+})
+
+# rows: JSON array of {ts, event, target, detail}
+usage_events_write <- function(token, rows_json) {
+  if (!usage_events_ready || !nzchar(rows_json) || rows_json == "[]") return(invisible())
+  tryCatch(
+    dbExecute(conn, "
+      INSERT INTO usage_events (ts, session_token, event, target, detail)
+      SELECT coalesce(r.ts, now()), $1, left(r.event, 40), left(r.target, 200), r.detail
+      FROM jsonb_to_recordset($2::jsonb) AS r(ts timestamptz, event text, target text, detail jsonb)
+      WHERE r.event IS NOT NULL",
+      params = list(token, rows_json)),
+    error = function(e) message("usage_events write failed: ", conditionMessage(e)))
+  invisible()
+}
+
+# Call once in server(): wires the browser batches and the end-of-session flush, and
+# returns track(event, target, detail) for server-side events
+usage_events_server <- function(input, session) {
+  token <- session$token
+  buf   <- list()
+  t0    <- Sys.time()
+
+  flush_buf <- function() {
+    if (!length(buf)) return()
+    rows <- buf; buf <<- list()
+    usage_events_write(token, as.character(jsonlite::toJSON(rows, auto_unbox = TRUE, null = "null", digits = NA)))
+  }
+
+  observeEvent(input$track_batch, {
+    b <- input$track_batch
+    if (!is.character(b) || length(b) != 1 || nchar(b) > USAGE_EVENTS_MAX_CHARS) return()
+    rows <- tryCatch(jsonlite::fromJSON(b, simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.list(rows) || !length(rows)) return()
+    rows <- head(rows, USAGE_EVENTS_MAX_BATCH)
+    # One INSERT for the browser batch and anything the server queued since the last one
+    usage_events_write(token, as.character(jsonlite::toJSON(c(rows, buf), auto_unbox = TRUE,
+                                                            null = "null", digits = NA)))
+    buf <<- list()
+  }, ignoreNULL = TRUE)
+
+  session$onSessionEnded(function() {
+    buf[[length(buf) + 1]] <<- list(ts = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
+                                    event = "session_end", target = "",
+                                    detail = list(minutes = round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 2)))
+    flush_buf()
+  })
+
+  function(event, target = "", detail = NULL) {
+    buf[[length(buf) + 1]] <<- list(ts = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC"),
+                                    event = event, target = as.character(target), detail = detail)
+    invisible()
+  }
+}
+
+# Log a server-side event from anywhere that has the session (modules included)
+track_event <- function(session, event, target = "", detail = NULL) {
+  f <- session$userData$track
+  if (is.function(f)) tryCatch(f(event, target, detail), error = function(e) NULL)
+  invisible()
+}
+
+# ── Plots for the Usage tab (aggregates only, built when the tab is opened) ──
+USAGE_FEATURES <- "
+  CASE
+    WHEN event = 'watershed'                                      THEN 'Select a watershed'
+    WHEN event = 'report_run'                                     THEN 'Run a report'
+    WHEN event = 'export'                                         THEN 'Download (report / data)'
+    WHEN event = 'profile'                                        THEN 'Profile Tool'
+    WHEN event = 'xsection'                                       THEN 'Groundwater cross-section'
+    WHEN event = 'input' AND target = 'gwxs-mode'                 THEN 'Groundwater tool on'
+    WHEN target IN ('lidar-master-chk', 'lidar-years', 'lidar-info') THEN 'Lidar'
+    WHEN target LIKE 'snow%'                                      THEN 'Snow'
+    WHEN target LIKE 'stn%'                                       THEN 'Stations'
+    WHEN target LIKE 's2-%'                                       THEN 'Satellite timelapse'
+    WHEN target = 'map_pdf'                                       THEN 'Export map PDF'
+    WHEN target = 'map_fullscreen'                                THEN 'Full screen'
+    WHEN event IN ('layer_on', 'basemap')                         THEN 'Layer control'
+    WHEN event IN ('guide_open', 'guide_click')                   THEN 'How-to guide'
+    WHEN event = 'input' AND target = 'psql_zoom_to_name'         THEN 'Search by name'
+  END"
+
+make_usage_event_plots <- function(days = 90) {
+  if (!usage_events_ready) return(NULL)
+  since <- format(Sys.time() - days * 86400, "%Y-%m-%d")
+  feat <- dbGetQuery(conn, paste0("
+    WITH f AS (SELECT session_token, ", USAGE_FEATURES, " AS feature
+               FROM usage_events WHERE ts >= $1)
+    SELECT feature, count(DISTINCT session_token)::int AS sessions,
+           (SELECT count(DISTINCT session_token) FROM usage_events WHERE ts >= $1)::int AS total
+    FROM f WHERE feature IS NOT NULL GROUP BY feature"), params = list(since))
+  daily <- dbGetQuery(conn, "
+    SELECT (ts AT TIME ZONE 'America/Vancouver')::date AS date, event, count(*)::int AS n
+    FROM usage_events WHERE ts >= $1 AND event NOT IN ('tab_hidden', 'tab_visible')
+    GROUP BY 1, 2", params = list(since))
+  top <- dbGetQuery(conn, "
+    SELECT event || ': ' || coalesce(nullif(target, ''), '-') AS action, count(*)::int AS n,
+           count(DISTINCT session_token)::int AS sessions
+    FROM usage_events WHERE ts >= $1 AND event IN ('input', 'click', 'control', 'layer_on', 'basemap', 'export')
+    GROUP BY 1 ORDER BY sessions DESC LIMIT 30", params = list(since))
+
+  sub <- sprintf("Last %d days", days)
+  list(
+    features = if (nrow(feat)) ggplot(feat, aes(sessions / total, reorder(feature, sessions))) +
+      geom_col(fill = "steelblue") +
+      geom_text(aes(label = sessions), hjust = -0.2, size = 3.5) +
+      scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.12))) +
+      theme_bw() + labs(x = "Share of sessions", y = "", title = "Features used", subtitle = sub),
+    daily = if (nrow(daily)) ggplot(daily, aes(date, n, fill = event)) + geom_col() +
+      theme_bw() + labs(x = "", y = "Events", fill = "", title = "Activity per day", subtitle = sub),
+    top = if (nrow(top)) ggplot(top, aes(sessions, reorder(action, sessions))) +
+      geom_col(fill = "grey40") + theme_bw() +
+      labs(x = "Sessions", y = "", title = "Most used controls", subtitle = sub))
+}
