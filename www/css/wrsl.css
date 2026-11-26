@@ -206,3 +206,13 @@ body.side-collapsed #main_col { width: 100%; }
   /* desktop-only tools: no hover/precise pointer on touch screens */
   .leaflet-control-measure, #lnlt  { display: none !important; }
 }
+/* Plotly toolbar (save / zoom / pan ...): a vertical strip to the right of each plot instead
+   of across the top, where it covered the plot title. Full-width plots give up 34 px for it
+   (plotly ignores padding, so the widget itself is narrowed); fixed-width plots keep their size
+   and the strip sits just outside them. */
+.html-widget.plotly[style*="width: 100%"],
+.html-widget.plotly[style*="width:100%"] { width: calc(100% - 34px) !important; }
+.html-widget.plotly .modebar-container  { top: 0 !important; right: -34px !important; }
+.html-widget.plotly .modebar            { display: flex; flex-direction: column; }
+.html-widget.plotly .modebar-group      { display: block; float: none; padding-left: 0 !important; padding-bottom: 6px; }
+.html-widget.plotly .modebar-btn        { display: block; text-align: center; }
