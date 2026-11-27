@@ -13,9 +13,10 @@ source("functions_app/app_10_snow.R")
 source("functions_app/app_11_stations.R")
 source("functions_app/app_12_groundwater.R")
 source("functions_app/app_13_guide.R")
+source("functions_app/app_14_draw_aoi.R")
+source("functions_app/app_15_water_licences.R")
 source("functions_monitoring/usage.R")
 source("functions_monitoring/usage_events.R")
-
 
 # Remote (S3 /vsicurl) raster reads: don't let GDAL list the bucket "directory" on every open,
 # and cache fetched byte ranges within the process
@@ -53,7 +54,6 @@ get_visit_count <- function(max_age_s = 600) {
 }
 
 onStop(function() {
-  cat("Closing Database Connections")
   pool::poolClose(conn)
 })
 
@@ -102,8 +102,8 @@ BASE_GROUPS    <- c("BC Basemap","WorldImagery","WorldTopoMap")
 # WSC and the other station networks are toggled from the Stations menu (app_11_stations.R)
 REF_OVERLAYS   <- c(LS_GROUP)
 # Layers added by a run; cleared on each new selection/run
-RESULT_GROUPS  <- c("Sub-basins","FWA Wetland","FWA Lake","FWA Glacier","Glacier 1985","Glacier 2021",
-                    "Fire","Cutblock","Roads","Water Rights","Water Approvals", GW_GROUPS)
+RESULT_GROUPS  <- c("FWA Wetland","FWA Lake","FWA Glacier","Glacier 1985","Glacier 2021",
+                    "Fire","Cutblock","Roads", WL_GROUPS, GW_GROUPS, "Sub-basins")
 
 # Display-only simplification (~10 m) before sending result geometry to the browser;
 # analysis and downloads keep the full-resolution objects
@@ -112,6 +112,14 @@ map_simplify <- function(x, tol = 10) {
   if (nrow(x) == 0) return(st_transform(x, 4326))
   x %>% st_transform(3005) %>% st_simplify(preserveTopology = TRUE, dTolerance = tol) %>% st_transform(4326)
 }
+
+# Console noise from a report run that says nothing about the result: sf's reminders about
+# attributes when clipping, and tidyterra resampling rasters for plots. Anything else still prints.
+options(dplyr.summarise.inform = FALSE)   # "summarise() has regrouped the output"
+quiet_run <- function(expr) withCallingHandlers(expr,
+  warning = function(w) if (grepl("attributes are constant over geometries|assumed to be spatially constant|repeating attributes for all sub-geometries",
+                                  conditionMessage(w))) invokeRestart("muffleWarning"),
+  message = function(m) if (grepl("resampled to .* cells for plotting", conditionMessage(m))) invokeRestart("muffleMessage"))
 
 # leaflet errors on a zero-length label vector (empty layer), so pass NULL instead
 map_label <- function(x) if (length(x) == 0) NULL else x
@@ -207,25 +215,53 @@ add_landslides <- function(map) {
             (function(lg){
               if (lg._collapsible) return;
               lg._collapsible = true;
-              lg.style.position = 'relative';
               var wrap = document.createElement('div');
               while (lg.firstChild) wrap.appendChild(lg.firstChild);
-              var caret = document.createElement('div');
-              caret.innerHTML = '&#9662;';
-              caret.style.cssText = 'position:absolute;top:2px;right:6px;cursor:pointer;' +
-                'font-weight:bold;z-index:1';
-              lg.appendChild(caret); lg.appendChild(wrap);
+              // The title moves into a header row that stays visible when collapsed
+              // (addLegend puts it in a <strong> inside its own div at the top)
+              var st = wrap.querySelector('strong');
+              var hdr = document.createElement('div');
+              hdr.style.cssText = 'cursor:pointer;font-weight:bold;display:flex;' +
+                'align-items:center;justify-content:space-between';
+              var title = document.createElement('span');
+              title.textContent = st ? st.textContent : 'Legend';
+              if (st) { var box = st.parentNode === wrap ? st : st.parentNode; box.parentNode.removeChild(box); }
+              var caret = document.createElement('span');
+              caret.style.marginLeft = '8px';
+              hdr.appendChild(title); hdr.appendChild(caret);
+              wrap.style.marginTop = '3px';
+              lg.appendChild(hdr); lg.appendChild(wrap);
               var collapsed = window.innerWidth <= 768;   // start collapsed on phones
               wrap.style.display = collapsed ? 'none' : 'block';
               caret.innerHTML = collapsed ? '&#9656;' : '&#9662;';
-              L.DomEvent.disableClickPropagation(caret);
-              caret.onclick = function(){
+              L.DomEvent.disableClickPropagation(hdr);
+              hdr.onclick = function(){
                 collapsed = !collapsed;
                 wrap.style.display = collapsed ? 'none' : 'block';
                 caret.innerHTML = collapsed ? '&#9656;' : '&#9662;';
               };
             })(legs[i]);
           }
+          titleLayers();
+        }
+
+        // ---- Basemap / layer list: a title, and collapsible on desktop (wrsl.css) ----
+        // The list is rebuilt whenever a report adds its layers, so the state is kept here
+        var layersCollapsed = false;
+        function titleLayers() {
+          var lc = el.querySelector('.leaflet-control-layers');
+          if (!lc || lc.querySelector('.layers-hdr')) return;
+          var hdr = document.createElement('div');
+          hdr.className = 'layers-hdr';
+          hdr.innerHTML = '<span>Basemaps and layers</span><span style=\"margin-left:8px\"></span>';
+          lc.insertBefore(hdr, lc.firstChild);
+          function apply() {
+            lc.classList.toggle('layers-collapsed', layersCollapsed);
+            hdr.lastChild.innerHTML = layersCollapsed ? '&#9656;' : '&#9662;';
+          }
+          L.DomEvent.disableClickPropagation(hdr);
+          hdr.onclick = function(){ layersCollapsed = !layersCollapsed; apply(); };
+          apply();
         }
         makeLegendsCollapsible();
         map.on('overlayadd', makeLegendsCollapsible);
@@ -341,7 +377,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                              "Custom Basin at Point of Interest",
                                                              "Water Survey of Canada Basins",
                                                              "Coastal Watersheds with Typing",
-                                                             "Coastal Important Fisheries Watersheds")),
+                                                             "Coastal Important Fisheries Watersheds",
+                                                             AOI_DRAWN)),
                                               
                                               # ── Watershed source tooltips ────────────────────────────────────── ####
                                               radioTooltip(id = "watershed_source",
@@ -388,6 +425,13 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                                            "coastal basins identified as priority systems for Pacific salmon and other fish species. ",
                                                                            "Includes watershed typing and key biological attributes."),
                                                            placement = "right", trigger = "hover"),
+
+                                              radioTooltip(id = "watershed_source",
+                                                           choice = AOI_DRAWN,
+                                                           title  = paste0("Draw any area on the map instead of picking a watershed: click to add corners, ",
+                                                                           "then click the first corner again to close it. The report summarises everything inside the area. ",
+                                                                           "A drawn area is not a drainage basin, so streamflow is not estimated for it."),
+                                                           placement = "right", trigger = "hover"),
                                               
                                               br(),
                                               
@@ -429,8 +473,9 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                            placement = "right", trigger = "hover"),
                                               
                                               radioTooltip(id = "run_modules", choice = "Water Allocations",
-                                                           title = paste0("Retrieves current water licences (Water Rights Licences) and approvals (Water Approval Points) ",
-                                                                          "within the watershed from the BC Water Licensing system. "),
+                                                           title = paste0("Water licences, approvals, applications, restrictions and reserves in the watershed, ",
+                                                                          "and licensed demand by month against estimated streamflow (environmental flow needs). ",
+                                                                          "For licences anywhere in BC, use the Water licences tool on the map."),
                                                            placement = "right", trigger = "hover"),
                                               
                                               radioTooltip(id = "run_modules", choice = "Groundwater",
@@ -494,6 +539,12 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                           # ── Streamflow & Freshwater ──────────────────────────────────────####
                                                           tabPanel("Streamflow & Freshwater",
                                                                    br(),
+                                                                   # Discharge estimate: hidden for a drawn area, which shows the note instead
+                                                                   shinyjs::hidden(div(id = "discharge_na", class = "caption-box", HTML(
+                                                                     "<b>Streamflow is not estimated for a drawn area.</b> The discharge model scales a gauged
+                                                                      basin to the watershed of interest, which only makes sense for a drainage basin.
+                                                                      To get a hydrograph, pick a watershed from one of the other data sources."))),
+                                                                   div(id = "discharge_block",
                                                                    htmlOutput("warn_discharge_ref"),
                                                                    radioButtons("discharge_step", NULL, choices = c("Daily", "Weekly", "Monthly"),
                                                                                 inline = TRUE),
@@ -507,7 +558,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                                    htmlOutput("text_discharge_ref"),
                                                                    div(class = "table-scroll", tableOutput("table_discharge_ref")),
                                                                    leafletOutput("map_discharge_ref", height = "400px", width = "600px") %>% withSpinner(color = "steelblue"),
-                                                                   br(),
+                                                                   br()),
                                                                    div(class = "table-scroll", tableOutput("table_named")),
                                                                    htmlOutput("text_table_named"),
                                                                    br(),
@@ -519,12 +570,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                                                    br(), br()
                                                           ),
                                                           # ── Water Allocations ────────────────────────────────────────────####
-                                                          tabPanel("Water Allocations",
-                                                                   br(),
-                                                                   plotlyOutput("plot_auth") %>% withSpinner(color = "steelblue"),
-                                                                   htmlOutput("text_plot_auth"),
-                                                                   br(), br()
-                                                          ),
+                                                          tabPanel("Water Allocations", wlws_ui("wlws")),
                                                           # ── Groundwater ──────────────────────────────────────────────────####
                                                           tabPanel("Groundwater", gwws_ui("gwws")),
                                                           # ── Stream Profile ───────────────────────────────────────────────####
@@ -673,7 +719,7 @@ caption <- function(...) {
 # SERVER #######################################################################
 
 server <- function(input, output, session) {
-  
+
   # Detailed usage events (www/js/track.js + functions_monitoring/usage_events.R)
   session$userData$track <- usage_events_server(input, session)
 
@@ -682,6 +728,8 @@ server <- function(input, output, session) {
   station_networks_server(input, output, session)
   gwxs_server("gwxs")              # well log cross-section tool (app_12)
   gw_ws <- gwws_server("gwws")     # groundwater report section (app_12)
+  wlmap_server("wlmap")            # province-wide water licence points (app_15)
+  wl_ws <- wlws_server("wlws")     # water allocations report section (app_15)
 
   # 0. Module tab map ───────────────────────────────────────────────────────────── ####
   MODULE_TABS <- c(
@@ -724,7 +772,9 @@ server <- function(input, output, session) {
   pending_click    <- reactiveVal(NULL)   # stores lat/lng awaiting confirmation
   discharge_obs    <- NULL                # reference-station observer, recreated each run
   ws_point         <- reactiveVal(NULL)   # lat/lng of the delineated watershed, saved in the URL bookmark
+  ws_poly          <- reactiveVal(NULL)   # corners of a drawn area (app_14), saved in the URL bookmark instead
   restore_trigger  <- reactiveVal(NULL)   # set on bookmark restore to re-run delineation
+  restore_poly     <- reactiveVal(NULL)   # set on bookmark restore to re-apply a drawn area
 
   # Keepalive: stops shinyapps.io dropping idle sessions, for the first keepalive_s only
   # (after that the normal idle timeout applies, so forgotten tabs don't burn active hours)
@@ -736,13 +786,17 @@ server <- function(input, output, session) {
   #     along as ordinary inputs. Everything transient is excluded from the URL.
   onBookmark(function(state) {
     state$values$ws_point <- ws_point()
+    state$values$ws_poly  <- ws_poly()
   })
   onBookmarked(function(url) {
     updateQueryString(url)
   })
   onRestore(function(state) {
     pt <- state$values$ws_point
-    if (!is.null(pt$lat) && !is.null(pt$lng)) {
+    pl <- state$values$ws_poly
+    if (length(pl$lng) >= 3 && length(pl$lng) == length(pl$lat)) {
+      restore_poly(cbind(as.numeric(unlist(pl$lng)), as.numeric(unlist(pl$lat))))
+    } else if (!is.null(pt$lat) && !is.null(pt$lng)) {
       pending_click(list(lat = as.numeric(pt$lat), lng = as.numeric(pt$lng)))
       restore_trigger(Sys.time())
     }
@@ -750,8 +804,8 @@ server <- function(input, output, session) {
   bookmark_selection <- function() {
     setBookmarkExclude(c("btn_confirm_delineate", "zoom_to_button", "run_button", "ls_load",
                          "psql_zoom_to_name", "plot_discharge_site_sel",
-                         "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load",
-                         grep("^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-", names(input), value = TRUE)))
+                         "delineate_mode", "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load", "aoi_polygon",
+                         grep("^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-|^wlmap-|^wlws-", names(input), value = TRUE)))
     session$doBookmark()
   }
   
@@ -759,7 +813,10 @@ server <- function(input, output, session) {
     initial_map %>%
       add_profile_tool() %>%
       gwxs_add_tool("gwxs") %>%
+      wlmap_add_tool("wlmap") %>%
       add_snow_tool() %>%
+      add_aoi_draw_tool() %>%
+      add_delineate_tool(AOI_DRAWN) %>%     # after the other tools: it reads their state
       add_station_networks() %>%
       add_landslides() %>%
       addLayersControl(
@@ -783,9 +840,12 @@ server <- function(input, output, session) {
   
   observeEvent(input$mymap_click, {
     
+    if (isFALSE(input$delineate_mode)) return() # Delineate watershed button is off (app_5)
     if (isTRUE(input$profile_mode)) return()   # drawing an elevation profile line
     if (isTRUE(input[["gwxs-mode"]])) return() # drawing a well cross-section line
+    if (isTRUE(input[["wlmap-mode"]])) return() # Water licences tool on: clicks show licences
     if (isTRUE(input$snow_mode))    return()   # Snow layer on: clicks show snow values
+    if (input$watershed_source == AOI_DRAWN) return()   # clicks draw the area (app_14)
     point <- input$mymap_click
     pending_click(list(lat = point$lat, lng = point$lng))
     
@@ -973,7 +1033,7 @@ server <- function(input, output, session) {
         bbbb <- st_bbox(bas_4326)
         leafletProxy("mymap") %>% leaflet::clearGroup("Watershed")
         leafletProxy("mymap") %>%
-          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>%
+          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>% removeControl("legend_wl") %>%
           addPolygons(data = bas_4326, weight = 2, fillOpacity = 0,
                       color = "blue", group = "Watershed") %>%
           fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]])
@@ -993,7 +1053,7 @@ server <- function(input, output, session) {
                                 basin_source     = basin_source()),
                      append = TRUE)
 
-        ws_point(as.list(point_df))
+        ws_point(as.list(point_df)); ws_poly(NULL)
         bookmark_selection()
       } else {
         showModal(modalDialog(
@@ -1005,6 +1065,62 @@ server <- function(input, output, session) {
     })
   }
   
+  # 3b. DRAWN AREA → SELECTION (app_14_draw_aoi.R) ────────────────────────────── ####
+  #     The closed polygon stands in for a watershed: same new_ws() shape, so the report
+  #     runs on it unchanged apart from the discharge estimate, which is skipped.
+
+  observeEvent(input$aoi_polygon, {
+    use_drawn_aoi(cbind(as.numeric(unlist(input$aoi_polygon$lng)), as.numeric(unlist(input$aoi_polygon$lat))))
+    session$sendCustomMessage("aoi_clear", TRUE)   # drop the browser sketch, accepted or not
+  })
+  observeEvent(restore_poly(), { use_drawn_aoi(restore_poly()) })
+
+  use_drawn_aoi <- function(xy) {
+    tic()
+    bas <- aoi_from_ring(xy)
+    if (is.character(bas)) {
+      toc(quiet = TRUE)
+      showNotification(bas, type = "warning", duration = 8)
+      return()
+    }
+    basin_source("DRAWN")
+    new_ws(bas)
+
+    output$ws_selection <- renderText({
+      paste0("You drew an area of <b>", format(signif(new_ws()$area_km2, 3), big.mark = ","), " km²</b>",
+             "<br><small>Not a drainage basin: streamflow is not estimated for a drawn area.</small>")
+    })
+    output$ws_selection_pred_time <- renderText({
+      paste0("Estimated run time ~ ", 0.5 + round((new_ws()$area_km2 * 0.03) / 60, 1), " min")
+    })
+
+    bas_4326 <- st_transform(bas, 4326)
+    bbbb <- st_bbox(bas_4326)
+    leafletProxy("mymap") %>%
+      leaflet::clearGroup("Watershed") %>%
+      leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>% removeControl("legend_wl") %>%
+      addPolygons(data = bas_4326, weight = 2, fillOpacity = 0, color = "blue", group = "Watershed") %>%
+      fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]])
+
+    tictoc <- toc(quiet = TRUE)$callback_msg
+    output$ws_run <- renderText({ tictoc })
+
+    track_event(session, "watershed", bas$gnis_name, list(area_km2 = round(bas$area_km2, 1), source = basin_source()))
+    dbWriteTable(conn, "usage",
+                 data.frame(date_time        = as.character(session_start),
+                            session_token    = session_token,
+                            gnis_name        = bas$gnis_name,
+                            gnis_id          = bas$gnis_id,
+                            processing_time  = tictoc,
+                            action           = "select watershed",
+                            area_km2         = round(bas$area_km2, 1),
+                            basin_source     = basin_source()),
+                 append = TRUE)
+
+    ws_poly(list(lng = round(xy[, 1], 5), lat = round(xy[, 2], 5))); ws_point(NULL)
+    bookmark_selection()
+  }
+
   # 4. SELECT FROM LIST ────────────────────────────────────────────────────────── ####
   
   observeEvent(input$zoom_to_button, {
@@ -1032,11 +1148,11 @@ server <- function(input, output, session) {
         bbbb <- st_bbox(bas4326)
         leafletProxy("mymap") %>% leaflet::clearGroup("Watershed")
         leafletProxy("mymap") %>%
-          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>%
+          leaflet::clearGroup(RESULT_GROUPS) %>% removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>% removeControl("legend_wl") %>%
           addPolygons(data = bas4326, fillOpacity = 0, weight = 2, color = "blue", group = "Watershed") %>%
           fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]])
         
-        tictoc <- toc()$callback_msg
+        tictoc <- toc(quiet = TRUE)$callback_msg
         output$ws_run <- renderText({ tictoc })
         track_event(session, "watershed", new_ws()$gnis_name, list(area_km2 = round(new_ws()$area_km2, 1), source = basin_source()))
         dbWriteTable(conn, "usage",
@@ -1055,7 +1171,7 @@ server <- function(input, output, session) {
   
   # RUN REPORT ####
   
-  observeEvent(input$run_button, {
+  observeEvent(input$run_button, quiet_run({
     
     for (tab in MODULE_TABS) hideTab(inputId = "module_tabs", target = tab)
     
@@ -1066,7 +1182,11 @@ server <- function(input, output, session) {
     if (!is.null(new_ws())) {
       
       new_ws2 <- new_ws()
-      print(new_ws2 %>% st_drop_geometry() %>% select(starts_with("gnis")))
+
+      # A drawn area (app_14) is not a drainage basin: no discharge estimate for it
+      is_drawn <- identical(basin_source(), "DRAWN")
+      shinyjs::toggle("discharge_block", condition = !is_drawn)
+      shinyjs::toggle("discharge_na",    condition = is_drawn)
       
       if (new_ws2$area_km2 >= 20000) {
         output$ws_run <- renderText({
@@ -1090,6 +1210,11 @@ server <- function(input, output, session) {
                              win = terra::ext(new_ws2_4326))
           dem <- terra::mask(dem, vect(new_ws2_4326))
           dem_v     <- dem %>% as_tibble() %>% pull(COP_GLO30_FOR_watershedBC_cog)
+          if (is_drawn && all(is.na(dem_v))) {   # e.g. drawn over open ocean, or smaller than a DEM cell
+            showNotification("There is no elevation data inside that area, so a report can't be run. Draw a larger area on land.",
+                             type = "warning", duration = 8)
+            req(FALSE)
+          }
           dem_quant <- data.frame(dem   = quantile(dem_v, probs = seq(0,1,0.01), na.rm = TRUE),
                                   quant = rev(seq(0,1,0.01)) * 100)
           min_coords <- xyFromCell(dem, which.min(values(dem)))
@@ -1139,6 +1264,7 @@ server <- function(input, output, session) {
             "BC Data Catalogue open licence OGL-BC 2.0).")})
           
           # STREAMFLOW AND FRESHWATER ──────────────────────────────────────────────────── ####
+          wl_ws$set_flow(NULL)   # monthly flow for the water allocations tab, set again by render_discharge()
           
           if ("Streamflow and Freshwater" %in% input$run_modules) {
             
@@ -1154,6 +1280,7 @@ server <- function(input, output, session) {
                 dplyr::select(gnis_name, area_km2) %>%
                 arrange(-area_km2) %>%
                 mutate(Location = case_when(
+                  is_drawn                       ~ "Overlaps drawn area",   # no upstream/downstream for a drawn area
                   gnis_name == new_ws2$gnis_name ~ "Watershed of Interest",
                   area_km2  > new_ws2$area_km2   ~ "Downstream",
                   area_km2  < new_ws2$area_km2   ~ "Upstream",
@@ -1236,6 +1363,8 @@ server <- function(input, output, session) {
               "Resource Stewardship); BC Glacier Historical database (1985 — BC Data Catalogue ID: a4c778e3); ",
               "BC Glacier Inventory (2021 — BC Data Catalogue ID: 832b4523). All data served under OGL-BC 2.0.")})
             
+            # Dams and discharge feed the hydrograph only: skipped for a drawn area
+            if (!is_drawn) {
             # DAMS ───────────────────────────────────────────────────────────────────── ####
             incProgress(1, detail = "Dams...")
             dams <- postgis_get_point("dams", new_ws2_wkt)
@@ -1327,6 +1456,9 @@ server <- function(input, output, session) {
                 })
                 
                 w_rf    <- new_ws2_forRF()
+                # Daily flow for the flow-against-licensed-demand comparison (app_15)
+                wl_ws$set_flow(tryCatch(pred_Q_daily(w_rf, my_force_station), error = function(e) {
+                  message("Monthly flow for water allocations failed: ", conditionMessage(e)); NULL }))
                 wsc_obs <- if (input$watershed_source == "Water Survey of Canada Basins") new_ws()$gnis_id
                 make_discharge_plot <- function(step) {
                   gg <- pred_Q_rf(w = w_rf, force_station = my_force_station, wsc_STATION_NUMBER = wsc_obs, step = step)
@@ -1358,7 +1490,10 @@ server <- function(input, output, session) {
               my_force_station <- input$plot_discharge_site_sel
               if (!identical(my_force_station, discharge_stn)) render_discharge(my_force_station)
             })
-            
+            } else if (!is.null(discharge_obs)) {
+              discharge_obs$destroy(); discharge_obs <<- NULL   # the last watershed's station picker
+            }
+
           } 
           
           # FOREST DISTURBANCE ─────────────────────────────────────────────────────────── ####
@@ -1657,28 +1792,30 @@ server <- function(input, output, session) {
                 mutate(dist_seg_m = replace_na(as.numeric(st_distance(geometry,lag(geometry),by_element=TRUE)),0),
                        dist_tot_m = cumsum(dist_seg_m))
               
+              # Each tributary starts at its confluence: the distance from the outlet of the nearest
+              # point on the streams already placed. Main stem first, then tributaries largest first,
+              # so a tributary of a tributary joins the stream it flows into.
+              # (The old version looked for a main-stem point that was both the closest and had the
+              # shortest segment, which is almost never the same point, so every tributary was dropped.)
               if (nrow(max_magnitude) > 1) {
-                my_stream_network_tribs <- do.call(bind_rows, lapply(2:nrow(max_magnitude), function(i) {
+                for (i in 2:nrow(max_magnitude)) {
                   trib_pt <- my_stream_network_pt %>%
                     filter(BLUE_LINE_KEY == max_magnitude[i,]$BLUE_LINE_KEY) %>%
                     mutate(dist_seg_m=replace_na(as.numeric(st_distance(geometry,lag(geometry),by_element=TRUE)),0),
                            dist_tot_m=cumsum(dist_seg_m))
-                  trib_low_buf <- trib_pt %>% filter(dist_tot_m==0) %>% st_buffer(2000)
-                  candidates <- my_stream_network_main_pt %>% st_intersection(trib_low_buf %>% dplyr::select(geometry))
-                  candidates <- candidates %>%
-                    mutate(distt=as.numeric(st_distance(candidates, trib_pt %>% filter(dist_tot_m==0)))) %>%
-                    arrange(distt) %>% filter(distt==min(.$distt), dist_seg_m==min(.$dist_seg_m)) %>%
-                    filter(BLUE_LINE_KEY==filter(max_magnitude,BLUE_LINE_KEY %in% .$BLUE_LINE_KEY)[1,"BLUE_LINE_KEY"]%>%pull())
-                  trib_pt %>% mutate(dist_tot_m = dist_tot_m + candidates[1,]$dist_tot_m)
-                }))
-                my_stream_network_main_pt <- bind_rows(my_stream_network_main_pt, my_stream_network_tribs)
+                  if (nrow(trib_pt) == 0) next
+                  confluence <- my_stream_network_main_pt[st_nearest_feature(trib_pt[1,], my_stream_network_main_pt),]
+                  my_stream_network_main_pt <- bind_rows(
+                    my_stream_network_main_pt,
+                    trib_pt %>% mutate(dist_tot_m = dist_tot_m + confluence$dist_tot_m[1]))
+                }
               }
-              
+
               my_stream_network_main_pt <- my_stream_network_main_pt %>%
-                full_join(max_magnitude) %>% mutate(name=GNIS_NAME)
+                full_join(max_magnitude, by = c("BLUE_LINE_KEY", "GNIS_NAME")) %>% mutate(name=GNIS_NAME)
               
               t <- my_stream_network_main_pt %>%
-                left_join(my_stream_network_l %>% st_drop_geometry()) %>%
+                left_join(my_stream_network_l %>% st_drop_geometry(), by = "GNIS_NAME") %>%
                 mutate(label=paste0(GNIS_NAME," (",round(length_km,1)," km)"))
               
               t$label <- with(t, reorder(label, -length_km))
@@ -1700,8 +1837,8 @@ server <- function(input, output, session) {
               "steep upper reaches indicate high-energy headwater zones; concave-up profiles suggest graded ",
               "equilibrium conditions; knickpoints (abrupt elevation steps) indicate lithological boundaries, ",
               "faults, or recent incision following glacial retreat or base-level change.<br>",
-              "Tributaries are positioned by snapping their confluence to the nearest main-stem vertex, so ",
-              "tributary zero-distance corresponds to the confluence point on the x-axis.<br>",
+              "Each tributary starts at its confluence: its lowest point is snapped to the nearest point on the main stem ",
+              "or on a larger tributary already placed, so it begins at that point's distance from the outlet.<br>",
               "Stream order filter: order ≥1 (watershed &lt;1,000 km²) or ≥2 (≥1,000 km²) to reduce noise. ",
               "Only streams with GNIS names are shown.<br>",
               "<b>Source:</b> BC Freshwater Atlas Stream Network — XYZ vertex coordinates are sourced from ",
@@ -1839,72 +1976,9 @@ server <- function(input, output, session) {
           if ("Water Allocations" %in% input$run_modules) {
             
             showTab(inputId = "module_tabs", target = "Water Allocations")
-            incProgress(1, detail = "Getting water allocations...")
-            
-            wap <- bcdata::bcdc_query_geodata("water-approval-points") %>%
-              filter(INTERSECTS(new_ws2)) %>%
-              select(WATER_APPROVAL_ID, APPROVAL_TYPE, WORKS_DESCRIPTION, QUANTITY, QUANTITY_UNITS,
-                     QTY_DIVERSION_MAX_RATE, QTY_UNITS_DIVERSION_MAX_RATE, APPROVAL_STATUS,
-                     APPROVAL_START_DATE, APPROVAL_EXPIRY_DATE) %>% collect()
-            if (nrow(wap) > 0)
-              wap <- wap %>% filter(APPROVAL_STATUS=="Current") %>%
-              st_transform(st_crs(new_ws2)) %>% st_intersection(new_ws2) %>% st_transform(4326) %>%
-              mutate(lon=st_coordinates(.)[,1], lat=st_coordinates(.)[,2]) %>% st_drop_geometry()
-            if (nrow(wap) == 0)
-              wap <- data.frame(lon=-111,lat=55,type="test",QUANTITY="",QUANTITY_UNITS="",APPROVAL_STATUS="",APPROVAL_TYPE="") %>% filter(type!="test")
-            
-            wrl <- bcdata::bcdc_query_geodata("water-rights-licences-public") %>%
-              filter(INTERSECTS(new_ws2)) %>%
-              select(POD_NUMBER, POD_SUBTYPE, POD_DIVERSION_TYPE, POD_STATUS, LICENCE_NUMBER, LICENCE_STATUS,
-                     LICENCE_STATUS_DATE, PRIORITY_DATE, PURPOSE_USE_CODE, PURPOSE_USE, QUANTITY, QUANTITY_UNITS,
-                     QUANTITY_FLAG, QUANTITY_FLAG_DESCRIPTION, QTY_DIVERSION_MAX_RATE, QTY_UNITS_DIVERSION_MAX_RATE,
-                     PRIMARY_LICENSEE_NAME) %>% collect()
-            if (nrow(wrl) > 0)
-              wrl <- wrl %>% filter(LICENCE_STATUS=="Current") %>%
-              st_transform(st_crs(new_ws2)) %>% st_intersection(new_ws2) %>% st_transform(4326) %>%
-              mutate(lon=st_coordinates(.)[,1], lat=st_coordinates(.)[,2]) %>% st_drop_geometry()
-            if (nrow(wrl) == 0)
-              wrl <- data.frame(lon=-111,lat=55,type="test",QUANTITY="",QUANTITY_UNITS="",LICENCE_STATUS="",POD_SUBTYPE="") %>% filter(type!="test")
-            
-            annualise <- function(df, qty_col, unit_col) {
-              df %>% mutate(
-                vol_units  = str_split_fixed(.data[[unit_col]], "/", 2)[,1],
-                time_units = str_split_fixed(.data[[unit_col]], "/", 2)[,2],
-                total_vol_year = case_when(
-                  sub(" ","",time_units)=="sec"  ~ as.numeric(.data[[qty_col]]) * 60*60*24*365,
-                  sub(" ","",time_units)=="day"  ~ as.numeric(.data[[qty_col]]) * 365,
-                  sub(" ","",time_units)=="year" ~ as.numeric(.data[[qty_col]]),
-                  TRUE ~ 0))
-            }
-            
-            water_auth <- bind_rows(
-              wap %>% annualise("QUANTITY","QUANTITY_UNITS") %>%
-                group_by(TYPE=APPROVAL_TYPE, STATUS=APPROVAL_STATUS) %>%
-                summarise(SUM=sum(total_vol_year,na.rm=TRUE),.groups="drop"),
-              wrl %>% annualise("QUANTITY","QUANTITY_UNITS") %>%
-                group_by(TYPE=POD_SUBTYPE, STATUS=LICENCE_STATUS) %>%
-                summarise(SUM=sum(total_vol_year,na.rm=TRUE),.groups="drop"))
-            
-            gg_water_auth <- water_auth %>% ggplot() +
-              geom_col(aes(TYPE, SUM)) + theme_bw() +
-              scale_y_continuous(labels=function(x) format(x,big.mark=",",scientific=FALSE)) +
-              labs(y="Annualised volume (m³/yr)", x="", title="Water allocations by type")
-            output$plot_auth <- renderPlotly({ ggplotly(gg_water_auth, dynamicTicks=TRUE, width=800) })
-            output$text_plot_auth <- renderUI({ caption(
-              "<b>Water allocations</b> — total annualised volume of water allocated within the watershed, ",
-              "shown by licence/approval type. Two datasets are combined:<br>",
-              "<b>Water Rights Licences (WRL)</b> — long-term water rights granted under BC's Water Sustainability ",
-              "Act (WSA). Licences are allocated under a priority ('first in time, first in right') system. ",
-              "Purpose-of-use codes identify the intended use (irrigation, municipal, industrial, etc.).<br>",
-              "<b>Water Approval Points (WAP)</b> — short-term or conditional approvals for water diversion, ",
-              "often associated with specific infrastructure (e.g. fish hatcheries, small hydro intakes).<br>",
-              "Licences with flow-rate units (m³/s) are annualised by multiplying by 31,536,000 s/yr. ",
-              "This approach assumes licences are used to full allocation year-round, which will overestimate ",
-              "actual withdrawals for seasonal or partial-use licences. Map points are shown on the main map.<br>",
-              "<b>Source:</b> BC Water Licensing system — Water Rights Licences and Water Approvals, ",
-              "BC Data Catalogue (OGL-BC 2.0). Data reflect current (active) licences only."
-            )})
-            
+            incProgress(1, detail = "Water allocations")
+            wl_ws$run(new_ws2)
+
           } # end Water Allocations
           
           # LANDSLIDE ZONATION ───────────────────────────────────────────────────────────####
@@ -2033,7 +2107,7 @@ server <- function(input, output, session) {
               mutate(prob_bin=ifelse(prob_bin %in% c("50-60%","60-70%","70-80%","80-90%","90-100%"),
                                      "50-100%","0-50%")) %>%
               group_by(prob_bin, doy) %>% summarize(elev_p05=min(elev_p05)) %>%
-              full_join(data.frame(doy=names(snow), prob_bin="50-100%", elev_p05=max(d))) %>%
+              full_join(data.frame(doy=names(snow), prob_bin="50-100%", elev_p05=max(d)), by = c("prob_bin", "doy", "elev_p05")) %>%
               filter(prob_bin=="50-100%") %>%
               mutate(date=as.Date("2000-01-01") + as.numeric(doy),
                      date=if_else(month(date)>=9, date-years(1), date)) %>%
@@ -2168,7 +2242,7 @@ server <- function(input, output, session) {
           # (The watershed outline is already on the map from the selection step.)
           map_proxy <- leafletProxy("mymap") %>%
             clearGroup(RESULT_GROUPS) %>%
-            removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw")
+            removeControl("legend_points") %>% removeControl("legend_polygons") %>% removeControl("legend_gw") %>% removeControl("legend_wl")
 
           if ("Forest Disturbance" %in% input$run_modules) {
             dra_map <- map_simplify(dra)
@@ -2183,23 +2257,13 @@ server <- function(input, output, session) {
                           fillColor="darkgreen", color="darkgreen", weight=1, fillOpacity=0.8, label=map_label(if (nrow(cb_map)) paste0("Harvest year: ",cb_map$harvest_year)))
           }
 
-          if ("Water Allocations" %in% input$run_modules) {
-            map_proxy %>%
-              addCircles(data=wrl, lng=wrl$lon, lat=wrl$lat, color="red", fillColor="red", group="Water Rights",
-                         label=paste0(wrl$POD_STATUS," — ",wrl$PRIMARY_LICENSEE_NAME),
-                         popup=~paste("<h3>Water Licence:</h3>",wrl$PRIMARY_LICENSEE_NAME,"<br>",
-                                      "<b>Type:</b>",wrl$POD_SUBTYPE,"<br><b>Use:</b>",wrl$PURPOSE_USE,"<br>",
-                                      "<b>Quantity:</b>",wrl$QUANTITY,wrl$QUANTITY_UNITS)) %>%
-              addCircles(data=wap, lng=wap$lon, lat=wap$lat, color="blue", fillColor="blue", group="Water Approvals",
-                         label=paste0(wap$APPROVAL_STATUS," — ",wap$APPROVAL_TYPE),
-                         popup=~paste("<h3>Water Approval:</h3>",wap$APPROVAL_TYPE,"<br>",
-                                      "<b>Works:</b>",wap$WORKS_DESCRIPTION,"<br>",
-                                      "<b>Quantity:</b>",wap$QUANTITY,wap$QUANTITY_UNITS))
-          }
+          # a layer that can't be drawn must not stop the rest of the run
+          if ("Water Allocations" %in% input$run_modules)
+            tryCatch(wl_ws$add_to_map(map_proxy), error = function(e) message("Water allocation map layers failed: ", conditionMessage(e)))
 
           if ("Streamflow and Freshwater" %in% input$run_modules) {
             random_hex_color <- function() paste0("#",paste(sample(c(0:9,letters[1:6]),6,replace=TRUE),collapse=""))
-            sub_basins <- my_named[my_named$Location %in% c("Upstream","Watershed of Interest"),] %>%
+            sub_basins <- my_named[my_named$Location %in% c("Upstream","Watershed of Interest","Overlaps drawn area"),] %>%
               mutate(weight=1+(as.numeric(area_km2)/max(area_km2)*3)) %>%
               arrange(-area_km2) %>% rowwise() %>% mutate(random_color=random_hex_color())
             if (nrow(sub_basins) > 0) {                        # ← add this guard
@@ -2231,10 +2295,8 @@ server <- function(input, output, session) {
               baseGroups    = BASE_GROUPS,
               overlayGroups = c(REF_OVERLAYS, RESULT_GROUPS),
               options = layersControlOptions(collapsed=TRUE)) %>%
-            hideGroup(c("Roads","Glacier 1985","Glacier 2021")) %>%
+            hideGroup(c("Roads","Glacier 1985","Glacier 2021","Licensed Works","Water Restrictions")) %>%
             fitBounds(bbbb$xmin[[1]], bbbb$ymin[[1]], bbbb$xmax[[1]], bbbb$ymax[[1]]) %>%
-            addLegend("bottomleft",  colors=c("blue","red"), layerId="legend_points",
-                      labels=c("Water Approvals","Water Rights"), title="Points", opacity=1) %>%
             addLegend("bottomright", colors=c("yellow","steelblue","grey","brown","blue","red","darkgreen"), layerId="legend_polygons",
                       labels=c("FWA Wetland","FWA Lake","FWA Glacier","Glacier 1985","Glacier 2021","Wildfire","Cutblock"),
                       title="Polygons", opacity=1)
@@ -2268,14 +2330,7 @@ server <- function(input, output, session) {
                         fill = "grey80", colour = "grey60")
           }
           
-          if ("Water Allocations" %in% input$run_modules) {
-            if (nrow(wrl) > 0)
-              gg_map_static <- gg_map_static +
-                geom_point(data = wrl, aes(lon, lat), colour = "red",  size = 1.5, shape = 16)
-            if (nrow(wap) > 0)
-              gg_map_static <- gg_map_static +
-                geom_point(data = wap, aes(lon, lat), colour = "blue", size = 1.5, shape = 16)
-          }
+          if ("Water Allocations" %in% input$run_modules) gg_map_static <- wl_ws$add_to_static(gg_map_static)
 
           if ("Groundwater" %in% input$run_modules) gg_map_static <- gw_ws$add_to_static(gg_map_static)
 
@@ -2489,7 +2544,7 @@ server <- function(input, output, session) {
                 gg_map_static = gg_map_static,
                 
                 # ── Streamflow & Freshwater ────────────────────────────────────────────
-                gg_discharge = mod("Streamflow and Freshwater", gg_plot_discharge2()),
+                gg_discharge = if (!is_drawn) mod("Streamflow and Freshwater", gg_plot_discharge2()),
                 gg_hyps      = mod("Streamflow and Freshwater", gg_hyps),
                 gg_fwa       = mod("Streamflow and Freshwater", gg_my_fwa),
                 table_named  = mod("Streamflow and Freshwater",
@@ -2512,8 +2567,7 @@ server <- function(input, output, session) {
                 gg_profile = mod("Stream Profile", gg_profile),
                 
                 # ── Water Allocations ──────────────────────────────────────────────────
-                water_auth    = mod("Water Allocations", water_auth),
-                gg_water_auth = mod("Water Allocations", gg_water_auth),
+                wl_pages = mod("Water Allocations", wl_ws$report()),
 
                 # ── Groundwater ────────────────────────────────────────────────────────
                 gw_pages = mod("Groundwater", gw_ws$report()),
@@ -2545,7 +2599,7 @@ server <- function(input, output, session) {
           
           # FINISH ───────────────────────────────────────────────────────────────────────
           
-          time <- paste0(round(as.numeric(strsplit(toc()$callback_msg," ")[[1]][1])/60, 1), " min elapsed")
+          time <- paste0(round(as.numeric(strsplit(toc(quiet = TRUE)$callback_msg," ")[[1]][1])/60, 1), " min elapsed")
           output$ws_run <- renderText({ time })
           output$ws_selection_pred_time <- renderText({ "Processing complete! ✓" })
           updateTabsetPanel(session, "module_tabs", selected = "Overview")
@@ -2587,7 +2641,7 @@ server <- function(input, output, session) {
       Sys.sleep(1)
       output$ws_run <- renderText("Please select a watershed first.")
     }
-  }) # end observeEvent run_button
+  })) # end observeEvent run_button (quiet_run)
   
   # USAGE PLOTS ──────────────────────────────────────────────────────────────────
   

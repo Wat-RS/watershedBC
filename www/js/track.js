@@ -71,8 +71,11 @@
     log('session_start', location.pathname, { w: window.innerWidth, h: window.innerHeight,
                                               ref: document.referrer ? new URL(document.referrer).hostname : null,
                                               bookmark: location.search.indexOf('_state_id_') >= 0 || location.search.indexOf('_inputs_') >= 0 });
-    flush();
   });
+  // Not on shiny:connected: that fires before Shiny sends its own first message, and the
+  // server reads the bookmark in the URL from whichever message arrives first, so sending
+  // a batch then stops bookmarked links restoring their watershed
+  $(document).on('shiny:sessioninitialized', flush);
 
   // ── User actions on elements that aren't Shiny inputs ──
   function label(el) {

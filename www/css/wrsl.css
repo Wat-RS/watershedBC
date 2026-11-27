@@ -193,10 +193,15 @@ body.side-collapsed #main_col { width: 100%; }
    Layers controls are built with collapsed = TRUE. On desktop they are forced
    open (looks the same as collapsed = FALSE); on phones they stay as the stack
    icon until tapped.                                                         */
+.layers-hdr { display: none; }   /* phones keep the stack icon */
 @media (min-width: 769px) {
   .leaflet-control-layers .leaflet-control-layers-list   { display: block !important; }
   .leaflet-control-layers .leaflet-control-layers-toggle { display: none !important; }
   .leaflet-control-layers { padding: 6px 10px 6px 6px; }
+  /* title row added by app.R (titleLayers); clicking it hides the list */
+  .layers-hdr { display: flex; align-items: center; justify-content: space-between;
+                font-weight: bold; cursor: pointer; padding-left: 4px; }
+  .leaflet-control-layers.layers-collapsed .leaflet-control-layers-list { display: none !important; }
 }
 @media (max-width: 768px) {
   .leaflet-control-layers-expanded { max-height: 60vh; overflow-y: auto; }

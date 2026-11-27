@@ -256,43 +256,45 @@ q_period <- function(day, date, step) {
     day)
 }
 
+# The reference gauge's long-term daily record scaled to the watershed: mean, 95th and 5th
+# percentile flow (m3/s) for each day of the year, and the mean annual discharge
+pred_Q_scaled <- function(w, force_station) {
+  ref_wsc_daily <- st_read(conn, query = paste0(
+    "SELECT * FROM daily_wsc_clean_20240205 WHERE station_number = '", force_station, "'"))
+  ref_wsc_area <- st_read(conn, query = paste0(
+    "SELECT area FROM wsc_drainagebasin_clean_3005 WHERE stationnum = '", force_station, "'"))
+  ref_mad_perkm2 <- mean(ref_wsc_daily$mean, na.rm = T) / (ref_wsc_area$area / (1000 * 1000))
+  target_mad <- ref_mad_perkm2 * w$area_km2
+  list(mad = target_mad,
+       daily = ref_wsc_daily %>%
+         mutate(`LT Mean` = mean_mad_perc * target_mad,
+                `LT 95th` = p95_mad_perc * target_mad,
+                `LT 5th` = p5_mad_perc * target_mad))
+}
+
+# Flow for the water licence module (app_15): long-term mean and 5th percentile flow (m3/s)
+# for each day of the year, and the mean annual discharge. The module averages the days into
+# weeks or months the same way the discharge plot does (q_period()).
+pred_Q_daily <- function(w, force_station) {
+  q <- pred_Q_scaled(w, force_station)
+  d <- q$daily %>%
+    group_by(day = dayof_year) %>%                 # day 365 can appear twice (leap years)
+    summarise(date = dplyr::first(date), q_mean = mean(`LT Mean`, na.rm = TRUE), q_low = mean(`LT 5th`, na.rm = TRUE), .groups = "drop") %>%
+    filter(!is.na(day)) %>% arrange(day) %>%
+    mutate(month = match(substr(date, 1, 3), month.abb))
+  list(mad = q$mad, daily = as.data.frame(d), station = force_station, regulated = w$regulated)
+}
+
 pred_Q_rf <- function(w = new_ws2_forRF(),
                       force_station = ref_stn,
                       wsc_STATION_NUMBER = NULL,
                       plot = T,
                       step = "Daily") {
 
-    ref_wsc_daily <-
-      st_read(
-        conn,
-        query = paste0(
-          "SELECT * FROM daily_wsc_clean_20240205 WHERE station_number = '",
-          force_station,
-          "'"
-        )
-      )
+    q_scaled   <- pred_Q_scaled(w, force_station)
+    target_mad <- q_scaled$mad
 
-    ref_wsc_area <-
-      st_read(
-        conn,
-        query = paste0(
-          "SELECT area FROM wsc_drainagebasin_clean_3005 WHERE stationnum = '",
-          force_station,
-          "'"
-        )
-      )
-
-    ref_mad_perkm2 <-
-      mean(ref_wsc_daily$mean, na.rm = T) / (ref_wsc_area$area / (1000 * 1000))
-
-    target_mad <- ref_mad_perkm2 * w$area_km2
-
-    target_mad_ts <- ref_wsc_daily %>%
-      mutate(
-        `LT Mean` = mean_mad_perc * target_mad,
-        `LT 95th` = p95_mad_perc * target_mad,
-        `LT 5th` = p5_mad_perc * target_mad
-      ) %>%
+    target_mad_ts <- q_scaled$daily %>%
       mutate(period = q_period(dayof_year, date, step)) %>%
       group_by(period) %>%
       summarise(across(c(`LT Mean`, `LT 95th`, `LT 5th`), ~ mean(.x, na.rm = TRUE)), .groups = "drop")

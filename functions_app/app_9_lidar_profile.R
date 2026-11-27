@@ -125,6 +125,8 @@ add_profile_tool <- function(map) {
       }
       function start() { clear(); setMode(true); }
       function stop()  { clear(); setMode(false); }
+      // the Delineate watershed button (app_5) calls these to switch the other tools off
+      (map._toolsOff = map._toolsOff || []).push(function() { if (drawing) stop(); });
       function finish() {
         setMode(false, 500);
         if (guide) { map.removeLayer(guide); guide = null; }

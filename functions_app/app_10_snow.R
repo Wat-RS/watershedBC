@@ -159,6 +159,10 @@ add_snow_tool <- function(map) {
       radios.forEach(function(r) { r.addEventListener('change', show); });
       opac.addEventListener('input', function() { if (layer) layer.setOpacity(this.value / 100); });
       inspect.addEventListener('change', sendMode);
+      // the Delineate watershed button (app_5): the snow layer stays, clicks stop reading values
+      (map._toolsOff = map._toolsOff || []).push(function() {
+        if (master.checked && inspect.checked) { inspect.checked = false; sendMode(); }
+      });
       caret.addEventListener('click', function(e) {
         e.preventDefault(); e.stopPropagation();        // don't toggle the Snow checkbox
         collapsed = !collapsed; show();

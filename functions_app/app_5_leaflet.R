@@ -216,6 +216,69 @@ map_toolbar <- tagList(
   tags$style(".s2-layer { transition: opacity 0.2s; } .s2-capturing .s2-layer { transition: none; }")
 )
 
+# ── "Delineate watershed" map button ────────────────────────────────────────
+# Shows whether a map click will open the delineation dialog, and sits above the Lidar box.
+# On by default. It goes off while another tool takes the map's clicks (profile or
+# cross-section line being drawn, Water licences on, Snow with "click for values", the Draw
+# Your Own Area source) and comes back on when they are off. Clicking it while a tool is
+# active switches that tool off; clicking it otherwise turns delineation off or on.
+# Sets input$delineate_mode. The tools set no events for this, so their state is polled; app.R
+# keeps its own check of each tool's mode, so a click during the short lag is still safe.
+add_delineate_tool <- function(map, aoi_source) {
+  htmlwidgets::onRender(map, "
+    function(el, x, data) {
+      var map = this, userOff = false, wasBusy = false, last = null;
+      var Btn = L.Control.extend({
+        options: { position: 'topleft' },
+        onAdd: function() {
+          var d = L.DomUtil.create('div', 'leaflet-bar');
+          d.innerHTML = '<a href=\"#\" role=\"button\" ' +
+                        'style=\"width:auto; padding:0 8px; white-space:nowrap; font-size:12px; font-weight:bold;\">' +
+                        '<i class=\"fa fa-location-crosshairs\" style=\"font-size:14px; margin-right:5px;\"></i>Delineate watershed</a>';
+          L.DomEvent.disableClickPropagation(d);
+          L.DomEvent.on(d.firstChild, 'click', function(e) { L.DomEvent.preventDefault(e); toggle(); });
+          return d;
+        }
+      });
+      var box = new Btn().addTo(map).getContainer(), btn = box.firstChild;
+      var lidar = el.querySelector('.lidar-panel');           // move it above the Lidar box
+      if (lidar && lidar.parentNode === box.parentNode) box.parentNode.insertBefore(box, lidar);
+
+      function aoi() {
+        var r = document.querySelector('input[name=watershed_source]:checked');
+        return !!r && r.value === data.source;
+      }
+      function snowInspect() {
+        var m = document.getElementById('snow-master-chk'), i = document.getElementById('snow-inspect');
+        return !!(m && i && m.checked && i.checked);
+      }
+      function busy() { return !!(map._profileDrawing || map._wlmapOn || snowInspect() || aoi()); }
+      function refresh() {
+        var b = busy();
+        if (wasBusy && !b) userOff = false;                   // the other tools are off: back on
+        wasBusy = b;
+        var on = !b && !userOff;
+        btn.title = on ? 'Delineate watershed is on: click the map to pick a watershed. Click here to turn it off.'
+          : aoi() ? 'Off while the data source is Draw Your Own Area: pick another data source to delineate by clicking the map.'
+          : b ? 'Off while another map tool is in use. Click here to switch that tool off and delineate.'
+          : 'Delineate watershed is off: map clicks do nothing. Click here to turn it on.';
+        if (on === last) return;
+        last = on;
+        btn.style.background = on ? '#cde4f0' : '';
+        Shiny.setInputValue('delineate_mode', on);
+      }
+      function toggle() {
+        if (busy()) { (map._toolsOff || []).forEach(function(f) { f(); }); userOff = false; }
+        else userOff = !userOff;
+        refresh();
+      }
+      // The map can render more than once: one timer, for the current map
+      if (window._delineateTimer) clearInterval(window._delineateTimer);
+      window._delineateTimer = setInterval(refresh, 250);
+      refresh();
+    }", data = list(source = aoi_source))
+}
+
 # ── TEST: public vector tiles (OpenFreeMap) ─────────────────────────────────
 # The tile address carries a build date that changes, so read the current one at startup
 vt_test_url <- tryCatch(

@@ -469,6 +469,8 @@ gwxs_add_tool <- function(map, id = "gwxs") {
         clear(); setMode(false);
         Shiny.setInputValue(ns + 'off', Date.now(), { priority: 'event' });   // server drops the section and the wells
       }
+      // the Delineate watershed button (app_5) calls this to stop a line being drawn
+      (map._toolsOff = map._toolsOff || []).push(function() { if (drawing) stop(); });
       function finish() {
         setMode(false, 500);
         if (guide) { map.removeLayer(guide); guide = null; }

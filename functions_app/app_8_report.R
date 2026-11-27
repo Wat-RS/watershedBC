@@ -72,7 +72,7 @@ render_report <- function(my_params, pdf_path) {
     
     # ── Water Allocations ────────────────────────────────────────────────────
     if ("Water Allocations" %in% my_params$run_modules) {
-      pg(my_params$gg_water_auth)
+      for (p in my_params$wl_pages) pg(p)
     }
 
     # ── Groundwater ──────────────────────────────────────────────────────────

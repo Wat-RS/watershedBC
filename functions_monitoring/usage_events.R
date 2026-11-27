@@ -40,7 +40,9 @@ usage_events_write <- function(token, rows_json) {
       FROM jsonb_to_recordset($2::jsonb) AS r(ts timestamptz, event text, target text, detail jsonb)
       WHERE r.event IS NOT NULL",
       params = list(token, rows_json)),
-    error = function(e) message("usage_events write failed: ", conditionMessage(e)))
+    # the last batch of a session can arrive after the app has stopped and closed the pool
+    error = function(e) if (!grepl("pool has been closed", conditionMessage(e)))
+      message("usage_events write failed: ", conditionMessage(e)))
   invisible()
 }
 
@@ -99,6 +101,7 @@ USAGE_FEATURES <- "
     WHEN event = 'profile'                                        THEN 'Profile Tool'
     WHEN event = 'xsection'                                       THEN 'Groundwater cross-section'
     WHEN event = 'input' AND target = 'gwxs-mode'                 THEN 'Groundwater tool on'
+    WHEN event = 'wlmap' OR target = 'wlmap-mode'                 THEN 'Water licences tool'
     WHEN target IN ('lidar-master-chk', 'lidar-years', 'lidar-info') THEN 'Lidar'
     WHEN target LIKE 'snow%'                                      THEN 'Snow'
     WHEN target LIKE 'stn%'                                       THEN 'Stations'
