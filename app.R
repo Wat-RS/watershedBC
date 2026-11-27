@@ -318,7 +318,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
           disconnectMessage(text = "Your session timed out or lost its connection. Reload to return to your selected watershed.",
                             refresh = "Reload"),
           # ?v= changes whenever the file does, so browsers don't keep a stale cached copy
-          navbarPage(theme = paste0("css/wrsl.css?v=", as.integer(file.mtime("www/css/wrsl.css"))),
+          navbarPage(id = "main_nav",
+                     theme = paste0("css/wrsl.css?v=", as.integer(file.mtime("www/css/wrsl.css"))),
                      title = tags$img(src = "images/watershedbc-wordmark.svg", class = "navbar-logo",
                                       style = "max-height:30px;", alt = "watershedBC"),
                      windowTitle = "watershedBC",
@@ -666,17 +667,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                      tabPanel(title = "How to use", value = "guide", guide_ui()),
                      tabPanel(title = "Disclaimer", HTML(tooltip_startup_popup)),
                      
-                     tabPanel(title = "Usage",
-                              shiny::fluidRow(
-                                shiny::column(width = 12,
-                                              plotOutput("usage_visits", width = 800, height = 400) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_recent", width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_top",    width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_features", width = 800, height = 500) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_daily",    width = 800, height = 400) %>% withSpinner(color = "steelblue"),
-                                              plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue")))),
-                     
+                     # "Usage" tab is admin-only: inserted server-side after login (see ADMIN below)
+
                      navbarMenu("Other experimental apps",
                                 HTML("<a href='http://bcgov-env.shinyapps.io/nbchydro/' target='_blank'>Northern BC Hydrology Research</a>"),
                                 HTML("<a href='http://bcgov-env.shinyapps.io/nbcclim/' target='_blank'>Northern BC Climate Research</a>"),
@@ -696,7 +688,8 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                      HTML("<a href='https://watershedlab.ca' target='_blank'>Watershed Remote Sensing Lab</a>,
                                            University of Northern British Columbia"),
                                      textOutput("visit_count", inline = TRUE),
-                                     tags$span(id = "session-countdown"))))))
+                                     tags$span(id = "session-countdown"),
+                                     uiOutput("admin_link", inline = TRUE))))))
           # shiny::fluidRow(
           #              shiny::column(width = 12,
           #                            style = "background-color:#003366; border-top:2px solid #fcba19;",
@@ -805,7 +798,8 @@ server <- function(input, output, session) {
     setBookmarkExclude(c("btn_confirm_delineate", "zoom_to_button", "run_button", "ls_load",
                          "psql_zoom_to_name", "plot_discharge_site_sel",
                          "delineate_mode", "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load", "aoi_polygon",
-                         grep("^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-|^wlmap-|^wlws-", names(input), value = TRUE)))
+                         "main_nav",
+                         grep("^admin_|^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-|^wlmap-|^wlws-", names(input), value = TRUE)))
     session$doBookmark()
   }
   
@@ -2643,19 +2637,86 @@ server <- function(input, output, session) {
     }
   })) # end observeEvent run_button (quiet_run)
   
-  # USAGE PLOTS ──────────────────────────────────────────────────────────────────
-  
-  usage_plots <- reactive(make_usage_plots())
-  
-  output$usage_visits <- renderPlot({ usage_plots()$visits })
-  output$usage_recent <- renderPlot({ usage_plots()$recent })
-  output$usage_top    <- renderPlot({ usage_plots()$top    })
-  output$usage_total  <- renderPlot({ usage_plots()$total  })
-  usage_event_plots <- reactive(make_usage_event_plots())
+  # ADMIN / USAGE PLOTS ──────────────────────────────────────────────────────────
+  # Credentials live in .Renviron as WATERSHEDBC_ADMIN_USER and WATERSHEDBC_ADMIN_PASSWORD.
+  # If either is unset, login is disabled.
+  # The Usage tab and its plots only exist for a session after a successful login.
+
+  # .Renviron is only read at R startup; re-read it so credentials added mid-session work
+  if ((!nzchar(Sys.getenv("WATERSHEDBC_ADMIN_USER")) || !nzchar(Sys.getenv("WATERSHEDBC_ADMIN_PASSWORD"))) &&
+      file.exists(".Renviron")) readRenviron(".Renviron")
+  admin_user     <- Sys.getenv("WATERSHEDBC_ADMIN_USER")
+  admin_pw       <- Sys.getenv("WATERSHEDBC_ADMIN_PASSWORD")
+  login_enabled  <- nzchar(admin_user) && nzchar(admin_pw)
+  is_admin       <- reactiveVal(FALSE)
+  admin_attempts <- 0L
+
+  output$admin_link <- renderUI({
+    if (!login_enabled) return(NULL)
+    link <- if (is_admin()) actionLink("admin_logout", "Sign out", style = "font-size:11px;")
+            else            actionLink("admin_login",  "Sign in",  style = "font-size:11px;")
+    tagList(tags$br(), link)
+  })
+
+  observeEvent(input$admin_login, {
+    showModal(modalDialog(
+      title = "Sign in", easyClose = TRUE, size = "s",
+      textInput("admin_username", "Username"),
+      passwordInput("admin_password", "Password"),
+      uiOutput("admin_msg"),
+      tags$script(HTML("setTimeout(function(){ $('#admin_username').focus(); }, 300);
+        $('#admin_username, #admin_password').on('keyup', function(e){ if (e.key === 'Enter') $('#admin_submit').click(); });")),
+      footer = tagList(modalButton("Cancel"), actionButton("admin_submit", "Log in", class = "btn-primary"))))
+  })
+
+  observeEvent(input$admin_submit, {
+    if (admin_attempts >= 5L) {
+      output$admin_msg <- renderUI(tags$p(style = "color:#c00;", "Too many attempts. Reload the page to try again."))
+      return()
+    }
+    un <- isolate(input$admin_username)
+    pw <- isolate(input$admin_password)
+    updateTextInput(session, "admin_password", value = "")
+    if (login_enabled && length(un) == 1 && length(pw) == 1 &&
+        identical(enc2utf8(trimws(un)), enc2utf8(admin_user)) &&
+        identical(enc2utf8(pw), enc2utf8(admin_pw))) {
+      is_admin(TRUE)
+      removeModal()
+      insertTab("main_nav", select = TRUE, target = "Disclaimer", position = "after",
+                tabPanel(title = "Usage", value = "admin_usage",
+                         shiny::fluidRow(
+                           shiny::column(width = 12,
+                                         plotOutput("usage_visits", width = 800, height = 400) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_recent", width = 800, height = 800) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_top",    width = 800, height = 800) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_features", width = 800, height = 500) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_daily",    width = 800, height = 400) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue")))))
+    } else {
+      admin_attempts <<- admin_attempts + 1L
+      Sys.sleep(1)   # slow down guessing
+      output$admin_msg <- renderUI(tags$p(style = "color:#c00;", "Incorrect username or password."))
+    }
+  })
+
+  observeEvent(input$admin_logout, {
+    is_admin(FALSE)
+    removeTab("main_nav", target = "admin_usage")
+    updateNavbarPage(session, "main_nav", selected = "watershedBC Prototype")
+  })
+
+  usage_plots       <- reactive({ req(is_admin()); make_usage_plots() })
+  usage_event_plots <- reactive({ req(is_admin()); make_usage_event_plots() })
+
+  output$usage_visits   <- renderPlot({ usage_plots()$visits })
+  output$usage_recent   <- renderPlot({ usage_plots()$recent })
+  output$usage_top      <- renderPlot({ usage_plots()$top    })
+  output$usage_total    <- renderPlot({ usage_plots()$total  })
   output$usage_features <- renderPlot({ req(usage_event_plots()$features) })
   output$usage_daily    <- renderPlot({ req(usage_event_plots()$daily) })
   output$usage_controls <- renderPlot({ req(usage_event_plots()$top) })
-  
+
 }
 
 shinyApp(ui, server, enableBookmarking = "url")
