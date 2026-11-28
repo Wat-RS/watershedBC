@@ -103,6 +103,37 @@ GWELLS records depths in feet and yields in US gpm. The app converts them to met
 
 Screen intervals are not in the database. They are fetched live from the GWELLS API for the wells shown, in batches with a cap, and cached for the session. Lines with no wells, and lines that are too long, show a message instead of a plot.
 
+### 5. Seek-o-cat: search EcoCat reports
+
+The **Seek-o-cat** tab searches the ~49,000 reports in the BC [Ecological Reports Catalogue (EcoCat)](https://a100.gov.bc.ca/pub/acat/public/welcome.do): fish and fish habitat inventories, environmental assessments, monitoring reports, well reports and more. It started as a stand-alone app (SeekoCat) and now lives in watershedBC.
+
+| Feature | What it does |
+|---|---|
+| Keyword search | Searches title, short and long description, author, date and the names of attached files. A report must contain every word; use `"quotes"` for an exact phrase. Words match parts of words (`salmon` also finds `salmonid`). Results update as you type. |
+| Author search | A separate box that searches the author field only. |
+| Filters | Year range, include undated reports, location (all / on the map / no location). |
+| Map | Every matching report with coordinates, as points that grow with zoom (or grouped into clusters). Click a point for its details and download links. |
+| Table follows the map view | When ticked, panning or zooming the map filters the table to the reports in view. |
+| Table | Newest first. Hovering a row highlights its point on the map (orange); the pin zooms the map to it. |
+| Bulk download | Tick reports (they turn red on the map; ticks are kept while you search and pan), then download them as one zip: a folder per report, plus `overview.csv` and `files.csv`. Up to 100 reports and about 500 MB per zip. |
+| Export | The current results, or all reports, as CSV (links become plain URLs). |
+
+**Dates.** About 1,700 reports have no usable publication date on EcoCat (blank, or impossible years like 9999). Seek-o-cat estimates one, and marks it so it can't be mistaken for a real date. The first rule that gives a year wins:
+
+| Rule | Shown as |
+|---|---|
+| Well construction / identification reports: construction date of the well in GWELLS | `~2004 (well construction date)` |
+| Fish collection permit number in the title or description (e.g. `SU06-21378` → 2006) | `~2006 (est. from permit no.)` |
+| Latest year in the title | `~1998 (est. from title)` |
+| Latest year in the description (a lower limit) | `1998 or later (year in description)` |
+| Year the first file was added to EcoCat | `n.d. (added to EcoCat in 2012)`, counted as undated |
+
+Years later than the upload year are ignored. The estimates are in the `ecocat_date_estimates` table for review.
+
+**Locations.** About 14,000 reports have no coordinates and are listed in the table only. 25 reports that EcoCat places more than 20 km outside BC are coordinate errors on EcoCat (e.g. Fraser River reports in the Pacific). They are kept off the map and marked ⚠ in the table; the CSV export still gives EcoCat's coordinates. Points just across the boundary (estuaries, coastline, border rivers) are normal and are kept.
+
+Seek-o-cat is a search tool: always check the report itself on EcoCat.
+
 ---
 
 ## Where the data comes from
@@ -127,6 +158,7 @@ Screen intervals are not in the database. They are fetched live from the GWELLS 
 | Wells, lithology, pumping tests | [GWELLS – Ground Water Wells](https://catalogue.data.gov.bc.ca/dataset/ground-water-wells), [Ground Water Wells Aquifer Parameters / Pumping Tests](https://catalogue.data.gov.bc.ca/dataset/f88bf3aa-de63-4a81-8c6b-7db0c73dc65b) – BC Data Catalogue; screens from the [GWELLS API](https://apps.nrs.gov.bc.ca/gwells/) |
 | Aquifers and capture zones | [Ground Water Aquifers](https://catalogue.data.gov.bc.ca/dataset/ground-water-aquifers) and well capture zones – BC Data Catalogue |
 | Cross-section ground profile | NRCan [MRDEM-30](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da) DTM (fallback: Copernicus GLO-30) |
+| EcoCat reports (Seek-o-cat) | [Ecological Catalogue (formerly AquaCat)](https://catalogue.data.gov.bc.ca/dataset/7904d8e9-64b4-4acc-89f1-70a42bc1da6e) point layer – BC Data Catalogue; report pages and file links scraped from [EcoCat](https://a100.gov.bc.ca/pub/acat/public/welcome.do); well construction dates from the GWELLS API |
 
 ---
 
@@ -175,7 +207,48 @@ Large vector layers are loaded into a PostGIS database so they can be clipped to
 | `bc_cef_2021` | CEF human disturbance | `getData_CEF.R` |
 | `dams` | Dams | <!-- TODO --> |
 | `gw_aquifer`, `gw_capture`, `gw_gwells`, `gw_lithology`, `gw_gwells_tests` | Aquifers, well capture zones, GWELLS wells, well lithology, pumping tests and aquifer parameters (screen intervals are read live from the GWELLS API) | `functions_sync/load_groundwater.R` (tests table + indexes) |
+| `ecocat_reports`, `ecocat_scrape`, `ecocat_date_estimates` | EcoCat reports for the Seek-o-cat tab: catalogue + scraped report pages, estimated years for undated reports, search text, point geometry (see [Seek-o-cat data](#seek-o-cat-data)) | `functions_sync/load_ecocat.R` |
 | `usage` | Anonymous app usage log (sessions, reports run) | the app itself |
+
+### Seek-o-cat data
+
+`functions_sync/load_ecocat.R` mines EcoCat and writes three tables:
+
+| Table | Contents |
+|---|---|
+| `ecocat_scrape` | One row per report page scraped from EcoCat (title, author, date, descriptions, file links). This is the scraper's memory: later runs only fetch reports that are not in it. |
+| `ecocat_date_estimates` | Estimated years for reports with no usable date, and the rule used. Its GWELLS lookups are reused on the next run. |
+| `ecocat_reports` | The table the app reads: catalogue and scrape joined, cleaned dates, estimates, outside-BC check, lower-case `search_text`, `n_files`, and a point `geom` (EPSG:3005, GiST index) for spatial queries. |
+
+Each run downloads the catalogue layer, scrapes the reports missing from `ecocat_scrape` (new ids, catalogue reports never scraped, and reports with a blank or impossible date, which EcoCat sometimes fixes), then walks up from the highest known report id until 1,500 ids in a row do not exist. That finds reports with no location, which are not in the catalogue layer. Each table is rewritten in one transaction, so the app never reads a half-written table.
+
+```bash
+Rscript functions_sync/load_ecocat.R              # incremental (~15–30 min); run monthly
+Rscript functions_sync/load_ecocat.R noscrape     # rebuild ecocat_reports only
+Rscript functions_sync/load_ecocat.R full         # re-scrape every report page (several hours)
+Rscript functions_sync/load_ecocat.R from=63105   # look for new report ids after 63105
+Rscript functions_sync/load_ecocat.R seed=PATH/scrape.rds estimates=PATH/date_estimates.csv
+                                                  # first load from the old SeekoCat files
+```
+
+Run it from the project root. It uses the same `.Renviron` credentials as the app. The app reads `ecocat_reports` the first time someone opens the tab and keeps it in memory for 12 hours, shared by all sessions, so new data appears without a redeploy. Keyword search runs in PostgreSQL. A trigram index (`pg_trgm`) makes it faster but needs a database admin to run `CREATE EXTENSION pg_trgm;` once; without it a search scans the table (~0.3 s).
+
+### Usage tracking for Seek-o-cat
+
+Seek-o-cat events go into `usage_events` with the rest of the app's anonymous usage log, and the admin **Usage** tab has a *top searches* plot (searches that found nothing in red) and a *most opened reports* plot.
+
+| Event | Target | Detail |
+|---|---|---|
+| `seekocat_open` | | reports loaded, seconds to load (near 0 from the shared cache) |
+| `seekocat_search` | the keywords | author, `n` reports found (0 = no results), `n_view` in the map view, year range, location filter. Logged once the query has stayed the same for 2 s, not per keystroke |
+| `seekocat_link` | report id | `kind` report page or file, `where` table or map popup, link text |
+| `seekocat_pin` / `seekocat_point` | report id | table map pin / map point clicked (`ticked` for red points) |
+| `export` | `seekocat_csv`, `seekocat_csv_all`, `seekocat_zip` | reports; for the zip also files, files left out, MB and seconds |
+| `seekocat_error` | `load` | error message if `ecocat_reports` could not be read |
+| `input` | `seeko-year_range`, `seeko-loc_filter`, `seeko-area_only`, … | filter changes (from `www/js/track.js`) |
+| `map_view` | `seeko` | where people look on the Seek-o-cat map (rounded) |
+
+Search box keystrokes, table row numbers and map row ids are not logged: the server events above record the same actions by report id.
 
 ---
 
@@ -268,8 +341,10 @@ functions_app/            App components
   app_9_lidar_profile.R   Profile Tool (elevation profile along a line)
   app_12_groundwater.R    Groundwater report module + well log cross-section tool
   app_13_guide.R          "How to use" tab (annotated screenshots)
+  app_16_seekocat.R       Seek-o-cat tab: EcoCat report search, map, table, bulk download
 functions_guide/          make_guide_screenshots.R: rebuilds the guide screenshots (www/images/guide/) from the running app
-functions_sync/           Database sync scripts (load_groundwater.R: pumping tests + gw_* indexes)
+functions_sync/           Database sync scripts (load_groundwater.R: pumping tests + gw_* indexes;
+                          load_ecocat.R: mines EcoCat into the ecocat_* tables)
 functions_report/         PDF report template (report.Rmd)
 functions_prep/           Scripts that build the PostGIS tables from public data
 functions_monitoring/     Usage statistics (Usage tab)

@@ -15,6 +15,7 @@ source("functions_app/app_12_groundwater.R")
 source("functions_app/app_13_guide.R")
 source("functions_app/app_14_draw_aoi.R")
 source("functions_app/app_15_water_licences.R")
+source("functions_app/app_16_seekocat.R")
 source("functions_monitoring/usage.R")
 source("functions_monitoring/usage_events.R")
 
@@ -664,16 +665,16 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                                               ) # end tabsetPanel
                                 )   # end column width=10
                               )),
+                     tabPanel(title = "Seek-o-cat", value = "seekocat", seeko_ui("seeko")),
                      tabPanel(title = "How to use", value = "guide", guide_ui()),
                      tabPanel(title = "Disclaimer", HTML(tooltip_startup_popup)),
                      
                      # "Usage" tab is admin-only: inserted server-side after login (see ADMIN below)
 
                      navbarMenu("Other experimental apps",
-                                HTML("<a href='http://bcgov-env.shinyapps.io/nbchydro/' target='_blank'>Northern BC Hydrology Research</a>"),
+                                HTML("<a href='http://bcgov-env.shinyapps.io/nbchydro/' target='_blank'>RemoteLogger Hydrology Data</a>"),
                                 HTML("<a href='http://bcgov-env.shinyapps.io/nbcclim/' target='_blank'>Northern BC Climate Research</a>"),
-                                HTML("<a href='http://bcgov-env.shinyapps.io/bcws_wx/' target='_blank'>BC Wildfire Service Weather Station Data Visualization</a>"),
-                                HTML("<a href='http://bcgov-env.shinyapps.io/bc_gw_tools/' target='_blank'>Groundwater Well Tools</a>")),    # end fluidRow
+                                ),    # end fluidRow
                      
                      #### FOOTER ####
                      footer = tagList(
@@ -723,6 +724,7 @@ server <- function(input, output, session) {
   gw_ws <- gwws_server("gwws")     # groundwater report section (app_12)
   wlmap_server("wlmap")            # province-wide water licence points (app_15)
   wl_ws <- wlws_server("wlws")     # water allocations report section (app_15)
+  seeko_server("seeko", active = reactive(identical(input$main_nav, "seekocat")))   # EcoCat search tab (app_16)
 
   # 0. Module tab map ───────────────────────────────────────────────────────────── ####
   MODULE_TABS <- c(
@@ -799,7 +801,7 @@ server <- function(input, output, session) {
                          "psql_zoom_to_name", "plot_discharge_site_sel",
                          "delineate_mode", "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load", "aoi_polygon",
                          "main_nav",
-                         grep("^admin_|^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-|^wlmap-|^wlws-", names(input), value = TRUE)))
+                         grep("^admin_|^mymap_|^plotly_|^\\.clientValue|^gwxs-|^gwws-|^wlmap-|^wlws-|^seeko-", names(input), value = TRUE)))
     session$doBookmark()
   }
   
@@ -2692,7 +2694,9 @@ server <- function(input, output, session) {
                                          plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue"),
                                          plotOutput("usage_features", width = 800, height = 500) %>% withSpinner(color = "steelblue"),
                                          plotOutput("usage_daily",    width = 800, height = 400) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue")))))
+                                         plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_seeko_searches", width = 800, height = 600) %>% withSpinner(color = "steelblue"),
+                                         plotOutput("usage_seeko_reports",  width = 800, height = 600) %>% withSpinner(color = "steelblue")))))
     } else {
       admin_attempts <<- admin_attempts + 1L
       Sys.sleep(1)   # slow down guessing
@@ -2716,6 +2720,8 @@ server <- function(input, output, session) {
   output$usage_features <- renderPlot({ req(usage_event_plots()$features) })
   output$usage_daily    <- renderPlot({ req(usage_event_plots()$daily) })
   output$usage_controls <- renderPlot({ req(usage_event_plots()$top) })
+  output$usage_seeko_searches <- renderPlot({ req(usage_event_plots()$seeko_searches) })
+  output$usage_seeko_reports  <- renderPlot({ req(usage_event_plots()$seeko_reports) })
 
 }
 

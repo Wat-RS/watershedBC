@@ -97,7 +97,14 @@ USAGE_FEATURES <- "
   CASE
     WHEN event = 'watershed'                                      THEN 'Select a watershed'
     WHEN event = 'report_run'                                     THEN 'Run a report'
+    WHEN event = 'export' AND target LIKE 'seekocat%'             THEN 'Seek-o-cat: download (csv / zip)'
+    WHEN event = 'export' AND target LIKE 'seeko-%'               THEN 'Seek-o-cat: download (csv / zip)'
     WHEN event = 'export'                                         THEN 'Download (report / data)'
+    WHEN event = 'seekocat_open' OR (event = 'page' AND target = 'seekocat') THEN 'Seek-o-cat: open tab'
+    WHEN event = 'seekocat_search'                                THEN 'Seek-o-cat: search'
+    WHEN event = 'seekocat_link'                                  THEN 'Seek-o-cat: open report / file'
+    WHEN event IN ('seekocat_pin', 'seekocat_point') OR (event = 'map_view' AND target = 'seeko') THEN 'Seek-o-cat: map'
+    WHEN event = 'input' AND target LIKE 'seeko-%'                THEN 'Seek-o-cat: filters'
     WHEN event = 'profile'                                        THEN 'Profile Tool'
     WHEN event = 'xsection'                                       THEN 'Groundwater cross-section'
     WHEN event = 'input' AND target = 'gwxs-mode'                 THEN 'Groundwater tool on'
@@ -131,6 +138,22 @@ make_usage_event_plots <- function(days = 90) {
            count(DISTINCT session_token)::int AS sessions
     FROM usage_events WHERE ts >= $1 AND event IN ('input', 'click', 'control', 'layer_on', 'basemap', 'export')
     GROUP BY 1 ORDER BY sessions DESC LIMIT 30", params = list(since))
+  # Seek-o-cat: what people search for (and which searches find nothing), and which reports they open
+  seeko_q <- dbGetQuery(conn, "
+    SELECT coalesce(nullif(lower(trim(target)), ''), 'author: ' || lower(trim(detail->>'author'))) AS search,
+           count(DISTINCT session_token)::int AS sessions,
+           bool_or((detail->>'n')::int = 0) AS no_results
+    FROM usage_events WHERE ts >= $1 AND event = 'seekocat_search'
+    GROUP BY 1 ORDER BY sessions DESC, 1 LIMIT 25", params = list(since))
+  seeko_r <- tryCatch(dbGetQuery(conn, "
+    SELECT e.target AS report_id, left(coalesce(r.title, ''), 60) AS title,
+           count(DISTINCT e.session_token)::int AS sessions,
+           count(*) FILTER (WHERE e.detail->>'kind' = 'file')::int AS files
+    FROM usage_events e
+    LEFT JOIN ecocat_reports r ON r.report_id::text = e.target
+    WHERE e.ts >= $1 AND e.event = 'seekocat_link' AND e.target <> ''
+    GROUP BY 1, 2 ORDER BY sessions DESC LIMIT 25", params = list(since)),
+    error = function(e) NULL)   # ecocat_reports missing: functions_sync/load_ecocat.R not run yet
 
   sub <- sprintf("Last %d days", days)
   list(
@@ -143,5 +166,12 @@ make_usage_event_plots <- function(days = 90) {
       theme_bw() + labs(x = "", y = "Events", fill = "", title = "Activity per day", subtitle = sub),
     top = if (nrow(top)) ggplot(top, aes(sessions, reorder(action, sessions))) +
       geom_col(fill = "grey40") + theme_bw() +
-      labs(x = "Sessions", y = "", title = "Most used controls", subtitle = sub))
+      labs(x = "Sessions", y = "", title = "Most used controls", subtitle = sub),
+    seeko_searches = if (nrow(seeko_q)) ggplot(seeko_q, aes(sessions, reorder(substr(search, 1, 50), sessions),
+                                                            fill = ifelse(no_results, "No results", "Found reports"))) +
+      geom_col() + scale_fill_manual(values = c("Found reports" = "steelblue", "No results" = "#d62728")) +
+      theme_bw() + labs(x = "Sessions", y = "", fill = "", title = "Seek-o-cat: top searches", subtitle = sub),
+    seeko_reports = if (!is.null(seeko_r) && nrow(seeko_r)) ggplot(seeko_r, aes(sessions, reorder(paste0(report_id, "  ", title), sessions))) +
+      geom_col(fill = "#0b6a88") + theme_bw() +
+      labs(x = "Sessions", y = "", title = "Seek-o-cat: most opened reports (report page or files)", subtitle = sub))
 }

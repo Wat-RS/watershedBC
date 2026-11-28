@@ -22,6 +22,9 @@
 
   // Inputs that fire constantly or carry no user intent
   var SKIP = /^\.|^track_|^shinyjs-|hover|mouse|_bounds$|_center$|_zoom$|_groups$|_rows_current$|_rows_all$|_state$|_search(_columns)?$|_cell_info$|^plotly_/i;
+  // Seek-o-cat: the server logs finished searches, pins and map points by report id instead
+  // (seekocat_search / seekocat_pin / seekocat_point); these carry keystrokes or row numbers
+  var SKIP_SEEKO = /^seeko-(sel_search|sel_search_auth|zoom_to|map_reports_marker_click|map_reports_click|report_table_)/;
 
   function round(v) {
     if (typeof v === 'number') return Number.isInteger(v) ? v : Math.round(v * 1000) / 1000;
@@ -59,7 +62,7 @@
   });
   $(document).on('shiny:inputchanged', function (e) {
     var name = e.name;
-    if (!name || SKIP.test(name)) return;
+    if (!name || SKIP.test(name) || SKIP_SEEKO.test(name)) return;
     var v = clip(e.value);
     if (seen[name] === v) return;
     seen[name] = v;
@@ -96,6 +99,17 @@
       if (!sum.parentElement.open) log('guide_open', sum.textContent.trim().slice(0, 80), null);
       return;
     }
+    // Seek-o-cat: a report page or an attached file opened on EcoCat, from the table or a map popup.
+    // Target is the report id (file urls are .../documents/r<report id>/...)
+    var eco = e.target.closest('.seeko-tab a[href*="/pub/acat/"]');
+    if (eco) {
+      var href = eco.getAttribute('href') || '';
+      var m = href.match(/reportId=(\d+)/) || href.match(/\/documents\/r(\d+)\//);
+      return log('seekocat_link', m ? m[1] : '', { kind: /reportId=/.test(href) ? 'report' : 'file',
+                                                   where: eco.closest('.leaflet-popup') ? 'map' : 'table',
+                                                   label: label(eco) });
+    }
+    if (e.target.closest('.seeko-zoom')) return;   // map pin: logged by the server (seekocat_pin)
     var el = e.target.closest('a, button, [role=button], .leaflet-bar a');
     if (!el) return;
     if (el.classList.contains('shiny-download-link')) { log('export', el.id, { label: label(el) }); return; }
@@ -122,11 +136,11 @@
   }, true);
 
 
-  // ── Map view ──
-  function hookMap() {
-    var w = window.HTMLWidgets && HTMLWidgets.find('#mymap');
+  // ── Map view ── (the main map, and the Seek-o-cat map once its tab has been opened)
+  function hookMap(sel, target, wait) {
+    var w = window.HTMLWidgets && HTMLWidgets.find(sel);
     var map = w && w.getMap && w.getMap();
-    if (!map) return setTimeout(hookMap, 1000);
+    if (!map) return setTimeout(function () { hookMap(sel, target, wait); }, wait);
     var t = null, last = '';
     map.on('moveend', function () {
       clearTimeout(t);
@@ -135,11 +149,14 @@
         var v = { z: z, lat: Math.round(c.lat * 100) / 100, lng: Math.round(c.lng * 100) / 100,
                   user: Date.now() - lastGesture < GESTURE_MS + 1500 };   // false: moved by the app (e.g. zoom to a watershed)
         var s = JSON.stringify(v);
-        if (s !== last) { last = s; log('map_view', 'mymap', v); }
+        if (s !== last) { last = s; log('map_view', target, v); }
       }, 1500);
     });
   }
-  $(hookMap);
+  $(function () {
+    hookMap('#mymap', 'mymap', 1000);
+    hookMap('#seeko-map_reports', 'seeko', 3000);
+  });
 
   // ── Sending ──
   setInterval(flush, FLUSH_MS);

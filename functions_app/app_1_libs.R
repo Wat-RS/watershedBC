@@ -31,7 +31,8 @@ pkg_app <- c(
 pkg_app_ns <- c(
   "RPostgres", "ranger",   
   "bcdata", "elevatr", "tidyterra", "leafgl",
-  "jsonlite", "tibble", "viridisLite")
+  "jsonlite", "tibble", "viridisLite",
+  "DT", "zip", "curl")   # DT, zip, curl: Seek-o-cat tab (app_16)
 
 pkg_prep <- c(
   # DATA
@@ -41,7 +42,7 @@ pkg_prep <- c(
   # MODELS
   "randomForest",
   # WRANGLING / UTILITIES
-  "janitor", "glue", "future.apply", "RPostgreSQL", "remotes",
+  "janitor", "glue", "future.apply", "RPostgreSQL", "remotes", "rvest",
   # PLOTS / REPORTS
   "patchwork", "ggrepel", "RColorBrewer", "rmarkdown", "webshot", "chromote")
 
@@ -120,4 +121,5 @@ if (FALSE) {
   library(readr); library(forcats); library(tictoc)
   library(RPostgres); library(ranger); library(bcdata); library(elevatr); library(tidyterra)
   library(leafgl); library(jsonlite); library(tibble); library(viridisLite)
+  library(DT); library(zip); library(curl)
 }
