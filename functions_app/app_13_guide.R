@@ -124,7 +124,7 @@ guide_ui <- function() tags$div(class = "guide-page", guide_css, guide_js,
       tags$li(HTML("In the pop-up, click <b>Delineate here</b>. The watershed is outlined on the map.")),
       tags$li(HTML("Tick the <b>Modules to include in report</b> you want, then click <b>Run Report</b>.")),
       tags$li(HTML("Read the results in the tabs under the map, and use <b>Export Report PDF</b> or ",
-                   "<b>Download all spatial data (.zip)</b> in the sidebar to keep them.")))),
+                   "<b>Download all spatial data (.zip)</b> above the results tabs to keep them.")))),
 
   # ── Sidebar ──────────────────────────────────────────────────────────────
   guide_sec("The sidebar",
@@ -179,18 +179,18 @@ guide_ui <- function() tags$div(class = "guide-page", guide_css, guide_js,
 
   # ── Running a report ─────────────────────────────────────────────────────
   guide_sec("Running a report and downloading results",
-    tags$p(HTML("Tick the modules you want and click <b>Run Report</b>. When the report is done, the download buttons appear under it:")),
+    tags$p(HTML("Tick the modules you want and click <b>Run Report</b>. The run time and status show under the button:")),
     guide_fig("sidebar_done", list(
       c("modules", "Modules", "all modules ticked in this example."),
-      c("run",     "Run Report", "run again after changing modules or the watershed."),
-      c("pdf",     "Export Report PDF", "a PDF report with the map, every plot and table, and the captions explaining them."),
-      c("zip",     "Download all spatial data (.zip)", "the watershed boundary and the report's spatial layers, for use in GIS."))),
-    tags$p("The results are drawn on the map and summarised in one tab per module under it:"),
+      c("run",     "Run Report", "run again after changing modules or the watershed."))),
+    tags$p("The results are drawn on the map and summarised in one tab per module under it, with the download buttons above the tabs:"),
     guide_fig("map_results", list(
       c("layers", "Layers", "each module adds its layers here; turn them on and off."),
       c("legend", "Legend", ""),
       c("title",  "Selected watershed", "name, ID and area."),
-      c("tabs",   "Results tabs", "one per module. Only the tabs for the modules you ran are shown."))),
+      c("tabs",   "Results tabs", "one per module. Only the tabs for the modules you ran are shown."),
+      c("pdf",    "Export Report PDF", "a PDF report with the map, every plot and table, and the captions explaining them."),
+      c("zip",    "Download all spatial data (.zip)", "the watershed boundary and the report's spatial layers, for use in GIS."))),
     tags$p(HTML("<b>Interactive plots.</b> Hover over a plot for values. The toolbar to the right of each plot (it appears on hover) ",
                 "can save the plot as an image, zoom, pan and reset the view; click legend entries to hide or show series."))),
 

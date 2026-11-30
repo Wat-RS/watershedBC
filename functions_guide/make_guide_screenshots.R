@@ -205,16 +205,16 @@ Sys.sleep(1)
 to_top()
 click("#run_button")
 Sys.sleep(5)
-wait_for("(function(){ var e = document.getElementById('downloadPDF'); return e && e.offsetParent !== null; })()",
+wait_for("(function(){ var e = document.getElementById('report-downloadPDF'); return e && e.offsetParent !== null; })()",
          timeout = 1500, what = "report to finish")
 wait_idle(600, quiet = 4); Sys.sleep(5)
 
-side <- rect("#side_col"); side$h <- rect("#downloadAllSpatial")$y + 40 - side$y
-shot("sidebar_done", side, pad = 4, marks = c(modules = "#run_modules", run = "#run_button",
-                                              pdf = "#downloadPDF", zip = "#downloadAllSpatial"))
-shot("map_results", union_rect(rect("#mymap"), rect("#module_tabs")), pad = 4, marks = c(
+side <- rect("#side_col"); side$h <- rect("#ws_selection_pred_time")$y + 40 - side$y
+shot("sidebar_done", side, pad = 4, marks = c(modules = "#run_modules", run = "#run_button"))
+shot("map_results", union_rect(rect("#mymap"), rect("#report-module_tabs")), pad = 4, marks = c(
   layers = ".leaflet-control-layers", legend = ".leaflet-bottom.leaflet-right .legend, .leaflet-top.leaflet-right .legend",
-  title = "#ws_selection", tabs = "#module_tabs"))
+  title = "#ws_selection", tabs = "#report-module_tabs",
+  pdf = "#report-downloadPDF", zip = "#report-downloadAllSpatial"))
 
 # ── 5. One screenshot per results tab ──────────────────────────────────────
 tabs <- c(streamflow = "Streamflow & Freshwater", allocations = "Water Allocations", groundwater = "Groundwater",
@@ -222,15 +222,15 @@ tabs <- c(streamflow = "Streamflow & Freshwater", allocations = "Water Allocatio
           climate = "ClimateBC", snow = "Snow Remote Sensing", landslide = "Landslide Zonation",
           imagery = "Satellite Imagery")
 tab_marks <- list(
-  streamflow  = c(step = "#discharge_step", caption = ".tab-pane.active .caption-box",
-                  station = "fg:#plot_discharge_site_sel"),
-  groundwater = c(key = ".table-scroll:has(#gwws-key)", stats = ".table-scroll:has(#gwws-stats)"))
+  streamflow  = c(step = "#report-discharge_step", caption = ".tab-pane.active .caption-box",
+                  station = "fg:#report-plot_discharge_site_sel"),
+  groundwater = c(key = ".table-scroll:has(#report-gwws-key)", stats = ".table-scroll:has(#report-gwws-stats)"))
 for (k in names(tabs)) {
-  sel <- sprintf("#module_tabs a[data-value='%s']", tabs[[k]])
+  sel <- sprintf("#report-module_tabs a[data-value='%s']", tabs[[k]])
   if (is.null(rect(sel))) { message("  tab missing: ", tabs[[k]]); next }
   click(sel); Sys.sleep(1.5); wait_idle(300); Sys.sleep(3)
-  nav <- rect("#module_tabs")
-  pane <- rect("#module_tabs + .tab-content > .tab-pane.active")
+  nav <- rect("#report-module_tabs")
+  pane <- rect("#report-module_tabs + .tab-content > .tab-pane.active")
   shot(paste0("tab_", k), list(x = nav$x, y = nav$y, w = nav$w, h = min(pane$y + pane$h - nav$y, 1250)), pad = 6,
        marks = tab_marks[[k]] %||% character())
 }
