@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>watershedBC: watershed reports for British Columbia</title>
+<meta name="description" content="watershedBC is a free, open-source web map that summarises any watershed in British Columbia: streamflow, forest disturbance, water licences, groundwater, climate, snow, landslides and satellite imagery.">
+<link rel="canonical" href="https://watershedbc.ca/">
+<link rel="icon" href="images/favicon.ico">
+<meta property="og:title" content="watershedBC">
+<meta property="og:description" content="Watershed reports for anywhere in British Columbia.">
+<meta property="og:url" content="https://watershedbc.ca/">
+<meta property="og:image" content="https://watershedbc.ca/images/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  body { max-width: 760px; margin: 48px auto; padding: 0 20px; font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #2e3d44; }
+  a { color: #0b6a88; }
+  h1 { margin: 0 0 16px; }
+  h1 img { height: 48px; width: auto; border: 0; }
+  h2 { font-size: 1.2rem; color: #084b61; margin-top: 2em; }
+  .shot { max-width: 100%; height: auto; border: 1px solid #d8e3e8; border-radius: 6px; margin: 8px 0 0; }
+  .open { display: inline-block; margin: 8px 0 28px; padding: 14px 30px; background: #0b6a88; color: #fff;
+          font-size: 1.1rem; font-weight: 600; text-decoration: none; border-radius: 6px; }
+  .open:hover { background: #084b61; }
+  .note { font-size: .9rem; color: #6b7c85; }
+  ul { padding-left: 1.2em; }
+  footer { margin-top: 3em; padding-top: 1em; border-top: 1px solid #d8e3e8; font-size: .9rem; color: #6b7c85; }
+</style>
+</head>
+<body>
+
+<h1><img src="images/watershedbc-wordmark.svg" alt="watershedBC" width="176" height="36"></h1>
+
+<p>A free, open-source web map for British Columbia. Click a point on the map, pick a watershed, and
+get a report on it. Reports can be downloaded as a PDF and as GIS data.</p>
+
+<a class="open" href="https://watershed-rs.shinyapps.io/watershedBC/">Open watershedBC &rarr;</a>
+
+<img class="shot" src="images/hero.webp" width="1178" height="888"
+     alt="watershedBC map of McMillan Creek watershed near Prince George with wetlands, wildfire, cutblocks and groundwater wells">
+
+<h2>What a report includes</h2>
+<ul>
+  <li>Streamflow estimates scaled from a similar Water Survey of Canada gauge; lakes, wetlands and glaciers</li>
+  <li>Forest disturbance: cutblocks, wildfire, roads and a simplified ECA</li>
+  <li>Human disturbance (Cumulative Effects Framework 2021)</li>
+  <li>Stream profiles</li>
+  <li>Water licences and approvals</li>
+  <li>Groundwater: aquifers, GWELLS wells, lithology, pumping tests</li>
+  <li>Climate (ClimateBC) with CMIP6 projections</li>
+  <li>Snow cover timing (MODIS, VIIRS, Landsat)</li>
+  <li>Landslide susceptibility</li>
+  <li>Satellite imagery (Landsat, Sentinel-2)</li>
+</ul>
+
+<h2>Map tools</h2>
+<ul>
+  <li>Elevation profiles (lidar where available)</li>
+  <li>Well log cross-sections from GWELLS</li>
+  <li>Lidar hillshades, weather and hydrometric stations, landslides and InSAR ground deformation</li>
+  <li>Seek-o-cat: search reports in BC's Ecological Reports Catalogue (EcoCat)</li>
+</ul>
+
+<h2>Data</h2>
+<p>BC Freshwater Atlas, Water Survey of Canada, BC Data Catalogue (cutblocks, wildfire, roads, water
+licences, GWELLS, aquifers, CEF disturbance), ClimateBC, Copernicus GLO-30, NRCan, Landsat, Sentinel-2,
+MODIS, and the Canadian Landslide Database.</p>
+
+<p class="note"><b>watershedBC is a prototype.</b> Results are indicative only and must not be used for regulatory,
+engineering or water-management decisions.</p>
+
+<a class="open" href="https://watershed-rs.shinyapps.io/watershedBC/">Open watershedBC &rarr;</a>
+
+<footer>
+Developed by the <a href="https://watershedlab.ca">Watershed Remote Sensing Lab</a> at the University of
+Northern British Columbia. Code: <a href="https://github.com/Wat-RS/watershedBC">github.com/Wat-RS/watershedBC</a>.
+Contact: <a href="mailto:alex.bevington@unbc.ca">alex.bevington@unbc.ca</a>.
+</footer>
+
+</body>
+</html>
