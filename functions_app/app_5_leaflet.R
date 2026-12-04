@@ -207,6 +207,16 @@ map_toolbar <- tagList(
     tags$button(id = "map_pdf", class = "btn btn-default",
                 style = "font-size:12px; padding:4px 12px;",
                 icon("file-pdf"), "Export Map PDF"),
+    # Opens Google Maps at the map's current centre and zoom. The href is filled in on
+    # click from the live Leaflet view, so it always matches what is on screen.
+    tags$a(id = "map_gmaps", class = "btn btn-default", href = "https://www.google.com/maps",
+           target = "_blank", rel = "noopener",
+           style = "font-size:12px; padding:4px 12px;",
+           onclick = "var w = HTMLWidgets.find('#mymap'), m = w && w.getMap();
+                      if (m) { var c = m.getCenter(), z = Math.round(m.getZoom());
+                        this.href = 'https://www.google.com/maps/@' + c.lat.toFixed(6) + ',' +
+                                    c.lng.toFixed(6) + ',' + z + 'z'; }",
+           icon("map-location-dot"), "Google Maps (map centre)"),
     if (length(s2_years))
       tags$label(style = "font-weight:normal; font-size:12px; margin:0 0 0 6px; cursor:pointer;",
                  tags$input(type = "checkbox", id = "s2-toggle", style = "margin-right:5px;"),
