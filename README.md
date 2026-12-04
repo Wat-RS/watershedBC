@@ -64,7 +64,7 @@ The map has two drawing tools in the top-left corner:
 
 A **How to use** tab in the app walks through the interface, the report modules and both map tools with annotated screenshots.
 
-The map also has reference layers you can switch on (lidar hillshades, BC streams/roads/place names, WSC stations, the provincial landslide inventory), a measure tool, and PDF export of the current view. Each report can be downloaded as a PDF.
+The map also has reference layers you can switch on (lidar hillshades, BC streams/roads/place names, WSC and weather stations, and a Geohazards menu with the Canadian landslide database and NRCan InSAR ground deformation), a measure tool, and PDF export of the current view. Each report can be downloaded as a PDF.
 
 ### 4. Groundwater
 
@@ -154,7 +154,8 @@ Seek-o-cat is a search tool: always check the report itself on EcoCat.
 | Lidar | Lidar DTM hillshades by acquisition year, plus a province-wide mosaic <!-- TODO: confirm source (LidarBC?) --> |
 | Snow | MODIS Terra/Aqua, VIIRS, Landsat composite |
 | Imagery | USGS Landsat Collection 2 L2; ESA Copernicus Sentinel-2 L2A; Hansen Global Forest Change Landsat tiles |
-| Landslide inventory | Landslides v14 (Brideau et al. 2026) |
+| Landslide inventory | [Preliminary Canadian Landslide Database v15](https://zenodo.org/records/24750942) (Brideau et al. 2026), loaded into PostGIS by `functions_sync/load_landslides.R` |
+| InSAR ground deformation | NRCan [Pilot national scale maps of active deformation processes in Canada](https://open.canada.ca/data/en/dataset/1da588c1-0dc6-45e4-9e63-9acf2fdc353a) (Samsonov), Sentinel-1 2017–2024 ascending LOS, WMS |
 | Wells, lithology, pumping tests | [GWELLS – Ground Water Wells](https://catalogue.data.gov.bc.ca/dataset/ground-water-wells), [Ground Water Wells Aquifer Parameters / Pumping Tests](https://catalogue.data.gov.bc.ca/dataset/f88bf3aa-de63-4a81-8c6b-7db0c73dc65b) – BC Data Catalogue; screens from the [GWELLS API](https://apps.nrs.gov.bc.ca/gwells/) |
 | Aquifers and capture zones | [Ground Water Aquifers](https://catalogue.data.gov.bc.ca/dataset/ground-water-aquifers) and well capture zones – BC Data Catalogue |
 | Cross-section ground profile | NRCan [MRDEM-30](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da) DTM (fallback: Copernicus GLO-30) |
