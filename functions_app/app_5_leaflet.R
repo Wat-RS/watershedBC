@@ -285,14 +285,64 @@ vt_test_url <- tryCatch(
   jsonlite::fromJSON("https://tiles.openfreemap.org/planet")$tiles[1],
   error = function(e) { message("Vector tile test skipped: ", e$message); NULL })
 
+# ── Basemaps ───────────────────────────────────────────────────────────────
+# Radio buttons in the layers list, in this order; the first is the default. All are free to use
+# without a key. The ones from NRCan, Esri and OSM send CORS headers, so Export Map PDF
+# (html2canvas) can draw them. Not included: CalTopo (no public tile service), HERE and
+# Thunderforest (need an API key, which would be visible in the browser), OpenTopoMap (often
+# unreachable). WorldImagery / WorldTopoMap keep their old names.
+BASE_GROUPS <- c("BC Basemap", "NRCan Topo (Toporama)", "NRCan Base Map", "WorldImagery",
+                 "WorldTopoMap", "Hillshade", "OpenStreetMap")
+
+# Shown on hover over each basemap's name in the layers list (add_basemaps() below)
+BASEMAP_INFO <- c(
+  "BC Basemap"            = "Province of British Columbia (DataBC) road basemap: roads, place names and terrain shading from provincial data.",
+  "NRCan Topo (Toporama)" = "NRCan Toporama (CanVec): topographic map with contours, spot heights, wetlands, watercourses, roads and buildings. Most detail when zoomed in.",
+  "NRCan Base Map"        = "NRCan Canada Base Map - Transportation (CBMT): plain national base of roads, rail, water and place-name labels.",
+  "WorldImagery"          = "Esri World Imagery: satellite and aerial photos (Maxar, Earthstar Geographics and others). Capture dates vary from place to place.",
+  "WorldTopoMap"          = "Esri World Topographic Map: shaded relief, roads, parks, water and place names; contours in some areas.",
+  "Hillshade"             = "Esri World Hillshade: shaded relief from global elevation data (to zoom 16). Good for landforms such as scarps, fans and terraces.",
+  "OpenStreetMap"         = "OpenStreetMap: community-mapped roads, trails, buildings and points of interest.")
+
+NRCAN_BASEMAPS <- "https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/"
+NRCAN_ATTR <- "&copy; Natural Resources Canada (Open Government Licence - Canada)"
+
+add_basemaps <- function(map) {
+  map %>%
+    addTiles(   # added first: shown underneath while the default basemap loads
+      urlTemplate = "http://maps.gov.bc.ca/arcserver/rest/services/province/roads_wm/MapServer/tile/{z}/{y}/{x}",
+      group = "BC Basemap", attribution = "&copy; Province of British Columbia") %>%
+    # CanVec topographic map: contours, spot heights, wetlands, roads at 1:50k-type scales
+    addWMSTiles("https://maps.geogratis.gc.ca/wms/toporama_en", layers = "WMS-Toporama",
+                group = "NRCan Topo (Toporama)", attribution = NRCAN_ATTR,
+                options = WMSTileOptions(format = "image/png", transparent = FALSE, maxZoom = 18)) %>%
+    # Canada Base Map - Transportation (CBMT): geometry, plus its label tiles on top
+    addTiles(paste0(NRCAN_BASEMAPS, "CBMT_CBCT_GEOM_3857/MapServer/tile/{z}/{y}/{x}"),
+             group = "NRCan Base Map", attribution = NRCAN_ATTR) %>%
+    addTiles(paste0(NRCAN_BASEMAPS, "CBMT_TXT_3857/MapServer/tile/{z}/{y}/{x}"),
+             group = "NRCan Base Map") %>%
+    addProviderTiles(providers$Esri.WorldImagery, group = "WorldImagery") %>%
+    addProviderTiles(providers$Esri.WorldTopoMap, group = "WorldTopoMap") %>%
+    addTiles("https://server.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+             group = "Hillshade", attribution = "Esri, USGS, NGA, NASA, CGIAR and others",
+             options = tileOptions(maxNativeZoom = 16, maxZoom = 18)) %>%
+    addProviderTiles(providers$OpenStreetMap, group = "OpenStreetMap") %>%
+    # Hover text for the basemap names. The layers list is rebuilt whenever a report adds its
+    # layers, so set the title on the label as the pointer enters it rather than once.
+    htmlwidgets::onRender("
+      function(el, x, data) {
+        el.addEventListener('mouseover', function(e) {
+          var lab = e.target.closest && e.target.closest('.leaflet-control-layers-base label');
+          if (!lab || lab.title) return;
+          var txt = data.info[lab.textContent.trim()];
+          if (txt) lab.title = txt;
+        });
+      }", data = list(info = as.list(BASEMAP_INFO)))
+}
+
 # ── Build the map ───────────────────────────────────────────────────────────
 initial_map <- leaflet() %>%
-  addProviderTiles(providers$Esri.WorldImagery, group = "WorldImagery") %>%
-  addProviderTiles(providers$Esri.WorldTopoMap, group = "WorldTopoMap") %>%
-  addTiles(
-    urlTemplate = "http://maps.gov.bc.ca/arcserver/rest/services/province/roads_wm/MapServer/tile/{z}/{y}/{x}",
-    group = "BC Basemap"
-  ) %>%
+  add_basemaps() %>%
   addMeasure(
     primaryLengthUnit   = "kilometers",
     secondaryLengthUnit = "meters",
@@ -323,7 +373,7 @@ initial_map <- leaflet() %>%
   #               label       = "name",      # feature property shown on hover
   #               options     = tileOptions(pane = "vtPane", maxNativeZoom = 14)) } %>%
   addLayersControl(
-    baseGroups    = c("BC Basemap", "WorldImagery", "WorldTopoMap"),
+    baseGroups    = BASE_GROUPS,
     overlayGroups = c("WSC Active", "WSC Discontinued", "Vector tiles (test)"),
     options       = layersControlOptions(collapsed = TRUE)   # forced open on desktop via wrsl.css
   ) %>%

@@ -41,15 +41,19 @@ plot_usage_recent <- df %>% as_tibble() %>%
   mutate(gnis_name = paste0(gnis_name, " ", format(date_time, "(%Y-%m-%d %H:%M)") )) %>%
   mutate(gnis_name = fct_reorder(gnis_name, date_time)) %>%
   ggplot(aes(date_time, gnis_name)) +
-  geom_point(aes(fill = session_token, size = processing_time),
+  geom_point(aes(fill = session_token, size = processing_time,
+                 text = paste0("<b>", sub(" [(].*", "", gnis_name), "</b><br>",
+                               format(date_time, "%Y-%m-%d %H:%M"), "<br>",
+                               round(processing_time, 1), " min to process",
+                               ifelse(is.na(area_km2), "", paste0("<br>", round(area_km2, 1), " km²")))),
              shape = 21,
              # size = 3,
              show.legend = F) +
   geom_vline(xintercept = now(), linetype = 2) +
   theme_bw() +
   labs(x = "Date/Time of Report",
-       y = "") +
-  theme(aspect.ratio = 1.4)
+       y = "", title = "Most recent reports", subtitle = "Point size: processing time") +
+  theme()
 
 # df %>% ggplot(aes(area_km2, time)) +
 #   geom_point() +
@@ -91,13 +95,13 @@ plot_usage_top <- df %>%
   filter(row_number() < 50) %>%
   mutate(gnis_name = fct_reorder(gnis_name, n)) %>%
   ggplot() +
-  geom_col(aes(gnis_name, n)) +
+  geom_col(aes(gnis_name, n, text = paste0("<b>", gnis_name, "</b><br>", n, " reports"))) +
   coord_flip() +
   theme_bw() +
   scale_y_continuous(expand = c(0,0)) +
-    labs(x = "Top 50 watersheds",
-       y = "Total number of reports (to date)") +
-  theme(aspect.ratio = 1.4)
+    labs(x = "",
+       y = "Total number of reports (to date)", title = "Top 50 watersheds") +
+  theme()
 
 # Visits per day: one visit = one session, dated by its first row. Before Oct 2026
 # only sessions that selected a watershed were logged; since then every app open is.
@@ -113,10 +117,12 @@ visits_daily <- d %>%
 
 plot_usage_visits <- visits_daily %>%
   ggplot(aes(date)) +
-  geom_col(aes(y = visits), fill = "#3d90a8", alpha = 0.45, width = 1) +
-  geom_line(aes(y = visits_7d), colour = "#084b61", linewidth = 0.8, na.rm = TRUE) +
+  geom_col(aes(y = visits, text = paste0(format(date, "%a %b %d, %Y"), "<br>", visits, " visits")),
+           fill = "#3d90a8", alpha = 0.45, width = 1) +
+  geom_line(aes(y = visits_7d, group = 1, text = paste0(format(date, "%b %d, %Y"), "<br>7-day average: ", round(visits_7d, 1))),
+            colour = "#084b61", linewidth = 0.8, na.rm = TRUE) +
   geom_vline(xintercept = as.Date("2026-10-11"), linetype = 2, colour = "grey50") +
-  annotate("text", x = as.Date("2026-10-11"), y = Inf, vjust = 1.5, hjust = 1.05, size = 3,
+  annotate("text", x = as.Date("2026-10-11") - 3, y = max(visits_daily$visits) * 0.95, hjust = 1, size = 3,
            colour = "grey35", label = "all app opens\nlogged from here") +
   scale_x_date(date_breaks = "3 months", date_labels = "%b %Y", expand = c(0, 0)) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
@@ -132,12 +138,15 @@ plot_usage_total <- df %>%
   filter(action == "processing") %>%
   group_by(date, action) %>%
   summarize(n = n()) %>%
+  ungroup() %>%
+  mutate(total = cumsum(n)) %>%
   ggplot() +
-    geom_line(aes(date, cumsum(n))) +
+    geom_line(aes(date, total, group = 1,
+                  text = paste0(format(date, "%b %d, %Y"), "<br>", n, " reports that day<br>", format(total, big.mark = ","), " in total"))) +
     theme_bw() +
     labs(x = "",
-         y = "Cumulative reports") +
-    theme(aspect.ratio = 1.4)
+         y = "Cumulative reports", title = "Cumulative reports") +
+    theme()
 
 
 

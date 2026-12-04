@@ -157,21 +157,27 @@ make_usage_event_plots <- function(days = 90) {
 
   sub <- sprintf("Last %d days", days)
   list(
-    features = if (nrow(feat)) ggplot(feat, aes(sessions / total, reorder(feature, sessions))) +
+    features = if (nrow(feat)) ggplot(feat, aes(sessions / total, reorder(feature, sessions),
+                                               text = paste0("<b>", feature, "</b><br>", sessions, " of ", total, " sessions (", round(100 * sessions / total), "%)"))) +
       geom_col(fill = "steelblue") +
-      geom_text(aes(label = sessions), hjust = -0.2, size = 3.5) +
+      geom_text(aes(x = sessions / total + 0.03, label = sessions), size = 3.5) +
       scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.12))) +
       theme_bw() + labs(x = "Share of sessions", y = "", title = "Features used", subtitle = sub),
-    daily = if (nrow(daily)) ggplot(daily, aes(date, n, fill = event)) + geom_col() +
+    daily = if (nrow(daily)) ggplot(daily, aes(date, n, fill = event,
+                                            text = paste0(format(date, "%a %b %d"), "<br>", event, ": ", n))) + geom_col() +
       theme_bw() + labs(x = "", y = "Events", fill = "", title = "Activity per day", subtitle = sub),
-    top = if (nrow(top)) ggplot(top, aes(sessions, reorder(action, sessions))) +
+    top = if (nrow(top)) ggplot(top, aes(sessions, reorder(action, sessions),
+                                        text = paste0("<b>", action, "</b><br>", sessions, " sessions, ", n, " times"))) +
       geom_col(fill = "grey40") + theme_bw() +
       labs(x = "Sessions", y = "", title = "Most used controls", subtitle = sub),
     seeko_searches = if (nrow(seeko_q)) ggplot(seeko_q, aes(sessions, reorder(substr(search, 1, 50), sessions),
-                                                            fill = ifelse(no_results, "No results", "Found reports"))) +
+                                                            fill = ifelse(no_results, "No results", "Found reports"),
+                                                            text = paste0("<b>", search, "</b><br>", sessions, " sessions",
+                                                                          ifelse(no_results, "<br>no results", "")))) +
       geom_col() + scale_fill_manual(values = c("Found reports" = "steelblue", "No results" = "#d62728")) +
       theme_bw() + labs(x = "Sessions", y = "", fill = "", title = "Seek-o-cat: top searches", subtitle = sub),
-    seeko_reports = if (!is.null(seeko_r) && nrow(seeko_r)) ggplot(seeko_r, aes(sessions, reorder(paste0(report_id, "  ", title), sessions))) +
+    seeko_reports = if (!is.null(seeko_r) && nrow(seeko_r)) ggplot(seeko_r, aes(sessions, reorder(paste0(report_id, "  ", title), sessions),
+                                                                                 text = paste0("<b>", report_id, "</b> ", title, "<br>", sessions, " sessions, ", files, " file opens"))) +
       geom_col(fill = "#0b6a88") + theme_bw() +
       labs(x = "Sessions", y = "", title = "Seek-o-cat: most opened reports (report page or files)", subtitle = sub))
 }

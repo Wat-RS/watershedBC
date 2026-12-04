@@ -16,9 +16,11 @@ source("functions_app/app_13_guide.R")
 source("functions_app/app_14_draw_aoi.R")
 source("functions_app/app_15_water_licences.R")
 source("functions_app/app_16_seekocat.R")
-source("functions_app/app_17_report.R", local = TRUE)   # local: uses helpers defined in app.R (caption, get_snow_vrt, ...)
+source("functions_app/app_18_geohazards.R")
+source("functions_app/app_17_report.R", local = TRUE) 
 source("functions_monitoring/usage.R")
 source("functions_monitoring/usage_events.R")
+source("functions_monitoring/usage_live.R")
 
 # Remote (S3 /vsicurl) raster reads: don't let GDAL list the bucket "directory" on every open,
 # and cache fetched byte ranges within the process
@@ -59,50 +61,16 @@ onStop(function() {
   pool::poolClose(conn)
 })
 
-# LANDSLIDE LAYER (load once at startup) ###############################################
+# LANDSLIDES / GEOHAZARDS ##############################################################
+# Landslide points, the Geohazards menu and InSAR layer: functions_app/app_18_geohazards.R
 
-library(leafgl)
 library(htmlwidgets)
 
-# Cached as RDS (much faster than parsing the CSV); delete the .rds to rebuild from the CSV
-ls_csv <- "data/landslides/Canadian_landslide_database_May2026_version14.csv"
-ls_rds <- sub("\\.csv$", ".rds", ls_csv)
-if (file.exists(ls_rds)) {
-  ls_pts <- readRDS(ls_rds)
-} else {
-  ls_pts <- read.csv(ls_csv) |>
-    st_as_sf(coords = c("Longitude","Latitude"), crs = 4326) |> st_zm()
-  ls_pts$Type[is.na(ls_pts$Type) | ls_pts$Type == ""] <- "Unknown"
-  ls_pts$lab <- sprintf(
-    "<b>%s</b><br>ID: %s<br>Type: %s<br>Material: %s<br>Timing: %s<br>Trigger: %s<br>Reference: %s",
-    ls_pts$Name, ls_pts$LS_ID, ls_pts$Type, ls_pts$Material, ls_pts$Timing, ls_pts$Trigger, ls_pts$Reference)
-  ls_pts <- ls_pts[, c("Type", "lab")]   # only these are used by the map
-  try(saveRDS(ls_pts, ls_rds))
-}
-
-ls_pal <- colorFactor("viridis", domain = ls_pts$Type)
-
-ls_xy         <- st_coordinates(ls_pts)
-ls_levels     <- sort(unique(ls_pts$Type))
-ls_tally_data <- list(
-  lng    = unname(ls_xy[,1]), lat = unname(ls_xy[,2]), type = ls_pts$Type,
-  levels = ls_levels,         colors = unname(ls_pal(ls_levels)))
-
-# The ~31k landslide points (~5 MB) are only sent to the browser the first time the layer
-# is switched on (the layer is hidden by default). The map JS asks for them via input$ls_load.
-LS_GROUP <- "Landslides v14 (Brideau et al. 2026)"
-
-add_landslide_points <- function(map) {
-  leafgl::addGlPoints(map,
-    data = ls_pts, group = LS_GROUP,
-    fillColor = ls_pal(ls_pts$Type), radius = 10, fillOpacity = 0.8,
-    popup = ls_pts$lab)
-}
-
 # Map groups ────────────────────────────────────────────────────────────────
-BASE_GROUPS    <- c("BC Basemap","WorldImagery","WorldTopoMap")
-# WSC and the other station networks are toggled from the Stations menu (app_11_stations.R)
-REF_OVERLAYS   <- c(LS_GROUP)
+# BASE_GROUPS (basemaps) is defined with the basemaps in functions_app/app_5_leaflet.R
+# WSC and the other station networks are toggled from the Stations menu (app_11_stations.R),
+# landslides and InSAR from the Geohazards menu (app_18_geohazards.R)
+REF_OVERLAYS   <- character(0)
 # Layers added by a run; cleared on each new selection/run
 RESULT_GROUPS  <- c("FWA Wetland","FWA Lake","FWA Glacier","Glacier 1985","Glacier 2021",
                     "Fire","Cutblock","Roads", WL_GROUPS, GW_GROUPS, "Sub-basins")
@@ -126,89 +94,13 @@ quiet_run <- function(expr) withCallingHandlers(expr,
 # leaflet errors on a zero-length label vector (empty layer), so pass NULL instead
 map_label <- function(x) if (length(x) == 0) NULL else x
 
-# Helper: landslide in-view tally + lazy-load hook + collapsible legends for any leaflet map
-add_landslides <- function(map) {
+# Helper: collapsible legends and a titled, collapsible layers list for any leaflet map
+# (the landslide tally is add_landslides() in app_18_geohazards.R)
+add_collapsible_legends <- function(map) {
   map |>
     htmlwidgets::onRender("
       function(el, x) {
-        var map = this, data = null, colMap = {}, requested = false;
-        var LS_GROUP = 'Landslides v14 (Brideau et al. 2026)';
-
-        // Tally data arrives with the points (session$sendCustomMessage('ls_tally', ...))
-        window._lsOnData = function(d) {
-          data = d; colMap = {};
-          for (var i = 0; i < data.levels.length; i++) colMap[data.levels[i]] = data.colors[i];
-          run();
-        };
-        if (!window._lsHandler && window.Shiny) {
-          window._lsHandler = true;
-          Shiny.addCustomMessageHandler('ls_tally', function(d) { if (window._lsOnData) window._lsOnData(d); });
-        }
-
-        // ---- Landslide tally control (collapsible) ----
-        var ctl = L.control({position: 'topright'});
-        ctl.onAdd = function() {
-          var d = L.DomUtil.create('div', 'ls-tally leaflet-control');
-          d.style.cssText = 'background:rgba(255,255,255,0.92);border-radius:4px;' +
-            'box-shadow:0 1px 4px rgba(0,0,0,0.3);font:12px/1.4 sans-serif;min-width:170px';
-          L.DomEvent.disableScrollPropagation(d);
-          L.DomEvent.disableClickPropagation(d);
-          var hdr = L.DomUtil.create('div', '', d);
-          hdr.style.cssText = 'cursor:pointer;padding:6px 10px;font-weight:bold;' +
-            'display:flex;align-items:center;justify-content:space-between';
-          var title = L.DomUtil.create('span', '', hdr);
-          var caret = L.DomUtil.create('span', '', hdr);
-          caret.style.marginLeft = '8px'; caret.innerHTML = '&#9662;';
-          var body = L.DomUtil.create('div', '', d);
-          body.style.cssText = 'padding:0 10px 8px 10px;max-height:300px;overflow-y:auto';
-          var collapsed = window.innerWidth <= 768;   // start collapsed on phones
-          if (collapsed) { body.style.display = 'none'; caret.innerHTML = '&#9656;'; }
-          hdr.onclick = function() {
-            collapsed = !collapsed;
-            body.style.display = collapsed ? 'none' : 'block';
-            caret.innerHTML = collapsed ? '&#9656;' : '&#9662;';
-          };
-          this._title = title; this._body = body;
-          return d;
-        };
-        ctl.addTo(map);
-
-        function update() {
-          if (!data) { ctl._title.textContent = 'Loading landslides...'; ctl._body.innerHTML = ''; return; }
-          var b = map.getBounds(), counts = {}, total = 0;
-          for (var i = 0; i < data.lat.length; i++) {
-            if (b.contains([data.lat[i], data.lng[i]])) {
-              counts[data.type[i]] = (counts[data.type[i]] || 0) + 1; total++;
-            }
-          }
-          var rows = Object.keys(counts).sort(function(a,b){return counts[b]-counts[a];});
-          ctl._title.textContent = 'Landslides in view: ' + total.toLocaleString();
-          var html = '';
-          rows.forEach(function(t){
-            html += '<div style=\"display:flex;align-items:center;margin:2px 0\">' +
-              '<span style=\"width:10px;height:10px;border-radius:50%;margin-right:6px;' +
-              'background:' + (colMap[t]||'#999') + ';display:inline-block\"></span>' +
-              '<span style=\"flex:1\">' + t + '</span>' +
-              '<b style=\"margin-left:8px\">' + counts[t].toLocaleString() + '</b></div>';
-          });
-          ctl._body.innerHTML = html;
-        }
-        var run = update.bind(ctl);
-        map.on('moveend', run); run();
-
-        // ---- Request the points from the server the first time the layer is switched on ----
-        map.on('overlayadd', function(e){
-          if (e.name === LS_GROUP && !requested && window.Shiny) {
-            requested = true;
-            Shiny.setInputValue('ls_load', Date.now(), {priority: 'event'});
-          }
-        });
-
-        // ---- Tie tally visibility to the Landslides layer toggle (off by default) ----
-        var tallyEl = ctl.getContainer();
-        tallyEl.style.display = 'none';
-        map.on('overlayadd',    function(e){ if (e.name === 'Landslides v14 (Brideau et al. 2026)'){ tallyEl.style.display = 'block'; run(); } });
-        map.on('overlayremove', function(e){ if (e.name === 'Landslides v14 (Brideau et al. 2026)'){ tallyEl.style.display = 'none'; } });
+        var map = this;
 
         // ---- Make standard leaflet legends collapsible (lidar, Points, Polygons, etc.) ----
         function makeLegendsCollapsible() {
@@ -354,7 +246,7 @@ ui <- function(request)   # function of request so URL bookmarks restore inputs
                               #report_tabs .report-eye { margin-right: 6px; cursor: pointer; }
                               #report_tabs .report-eye.off { opacity: 0.3; text-decoration: line-through; }"))),
                      
-                     tabPanel(title = "watershedBC Prototype",
+                     tabPanel(title = "watershedBC",
                               
                               # modalDialog(HTML(tooltip_startup_popup),
                               #             title = "Disclaimer: watershedBC is a prototype",
@@ -633,10 +525,13 @@ server <- function(input, output, session) {
 
   # Detailed usage events (www/js/track.js + functions_monitoring/usage_events.R)
   session$userData$track <- usage_events_server(input, session)
+  live_session_start(session)     # live dashboard on the Usage tab (usage_live.R)
+  observeEvent(input$main_nav, live_session_set(session, tab = input$main_nav))
 
   lidar_profile_server(input, output, session)
   snow_server(input, output, session)
   station_networks_server(input, output, session)
+  geohazards_server(input, output, session)
   gwxs_server("gwxs")              # well log cross-section tool (app_12)
   wlmap_server("wlmap")            # province-wide water licence points (app_15)
   seeko_server("seeko", active = reactive(identical(input$main_nav, "seekocat")))   # EcoCat search tab (app_16)
@@ -686,14 +581,29 @@ server <- function(input, output, session) {
   observe({ if (Sys.time() < keepalive_until) invalidateLater(60000); NULL })
 
   # 1b. URL BOOKMARK ──────────────────────────────────────────────────────────── ####
-  #     Only the delineation point is stored; watershed_source and run_modules come
   #     along as ordinary inputs. Everything transient is excluded from the URL.
+  # Open the tab named in ?tab= (e.g. watershedbc.ca/seekocat via the Cloudflare redirect)
+  observeEvent(session$clientData$url_search, {
+    q <- parseQueryString(session$clientData$url_search)
+    if (!is.null(q$tab) && nzchar(q$tab)) updateNavbarPage(session, "main_nav", selected = q$tab)
+  }, once = TRUE)
+  
+  # Keep ?tab= in the URL alongside the watershed bookmark. tab goes first, because
+  # Shiny reads everything after _inputs_ as bookmark state
+  last_bm_query <- ""
+  tab_query <- function(tab) {
+    paste0("?tab=", tab, if (nzchar(last_bm_query)) paste0("&", last_bm_query))
+  }
+  observeEvent(input$main_nav, {
+    updateQueryString(tab_query(input$main_nav), mode = "replace")
+  }, ignoreInit = TRUE)
   onBookmark(function(state) {
     state$values$ws_point <- ws_point()
     state$values$ws_poly  <- ws_poly()
   })
   onBookmarked(function(url) {
-    updateQueryString(url)
+    last_bm_query <<- sub("^[^?]*\\??", "", url)
+    updateQueryString(tab_query(isolate(input$main_nav)))
   })
   onRestore(function(state) {
     pt <- state$values$ws_point
@@ -710,7 +620,7 @@ server <- function(input, output, session) {
                          "psql_zoom_to_name",
                          "delineate_mode", "profile_mode", "profile_line", "profile_close", "snow_mode", "snow_click", "stn_load", "aoi_polygon",
                          "main_nav",
-                         grep("^admin_|^mymap_|^plotly_|^\\.clientValue|^gwxs-|^wlmap-|^seeko-", names(input), value = TRUE),
+                         grep("^admin_|^usage_|^mymap_|^plotly_|^\\.clientValue|^gwxs-|^wlmap-|^seeko-", names(input), value = TRUE),
                          # report module (app_17): only the Daily/Weekly/Monthly toggle is kept in the URL
                          "report_tabs", "close_report", "toggle_report_map",
                          setdiff(grep("^report(_[0-9]+)?-", names(input), value = TRUE), "report-discharge_step")))
@@ -726,19 +636,15 @@ server <- function(input, output, session) {
       add_aoi_draw_tool() %>%
       add_delineate_tool(AOI_DRAWN) %>%     # after the other tools: it reads their state
       add_station_networks() %>%
+      add_geohazards() %>%
       add_landslides() %>%
+      add_collapsible_legends() %>%
       addLayersControl(
         baseGroups    = BASE_GROUPS,
         overlayGroups = REF_OVERLAYS,
         options = layersControlOptions(collapsed = TRUE)) %>%
-      hideGroup("Landslides v14 (Brideau et al. 2026)") %>%
+      hideGroup(LS_GROUP) %>%
       fitBounds(-140, 48, -113, 60)
-  })
-
-  # Landslide points are sent only when the layer is first switched on (per map render)
-  observeEvent(input$ls_load, {
-    leafletProxy("mymap") %>% add_landslide_points()
-    session$sendCustomMessage("ls_tally", ls_tally_data)
   })
 
   # 2. MAP CLICK → CONFIRMATION MODAL ─────────────────────────────────────────── ####
@@ -1100,6 +1006,7 @@ server <- function(input, output, session) {
                          modules   = input$run_modules)
 
       live_run_sel <<- sel_n   # the live report now matches the current selection
+      live_session_bump_reports(session)
       if (live_id %in% hidden_ids) { hidden_ids <<- setdiff(hidden_ids, live_id); decorate_tab(live_id) }   # a new run is shown
       redraw_map()
 
@@ -1246,6 +1153,7 @@ server <- function(input, output, session) {
   # A new selection goes to the live report: show it, and drop the live report's old layers
   observeEvent(new_ws(), ignoreInit = TRUE, {
     sel_n <<- sel_n + 1L
+    live_session_set(session, ws = as.character(new_ws()$gnis_name[1]))
     if (!identical(isolate(input$report_tabs), live_id)) updateTabsetPanel(session, "report_tabs", selected = live_id)
     redraw_map()
   })
@@ -1296,18 +1204,7 @@ server <- function(input, output, session) {
       is_admin(TRUE)
       removeModal()
       insertTab("main_nav", select = TRUE, target = "Disclaimer", position = "after",
-                tabPanel(title = "Usage", value = "admin_usage",
-                         shiny::fluidRow(
-                           shiny::column(width = 12,
-                                         plotOutput("usage_visits", width = 800, height = 400) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_recent", width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_top",    width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_total",  width = 800, height = 800) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_features", width = 800, height = 500) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_daily",    width = 800, height = 400) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_controls", width = 800, height = 700) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_seeko_searches", width = 800, height = 600) %>% withSpinner(color = "steelblue"),
-                                         plotOutput("usage_seeko_reports",  width = 800, height = 600) %>% withSpinner(color = "steelblue")))))
+                tabPanel(title = "Usage", value = "admin_usage", usage_tab_ui()))
     } else {
       admin_attempts <<- admin_attempts + 1L
       Sys.sleep(1)   # slow down guessing
@@ -1318,21 +1215,43 @@ server <- function(input, output, session) {
   observeEvent(input$admin_logout, {
     is_admin(FALSE)
     removeTab("main_nav", target = "admin_usage")
-    updateNavbarPage(session, "main_nav", selected = "watershedBC Prototype")
+    updateNavbarPage(session, "main_nav", selected = "watershedBC")
   })
 
-  usage_plots       <- reactive({ req(is_admin()); make_usage_plots() })
-  usage_event_plots <- reactive({ req(is_admin()); make_usage_event_plots() })
+  # Usage tab: live tiles (every 30 s while the tab is open) and plots (on open and on Refresh)
+  usage_open <- reactive(is_admin() && identical(input$main_nav, "admin_usage"))
+  usage_refreshed <- reactiveVal(NULL)
+  live_counts <- reactive({
+    req(usage_open()); input$usage_refresh; invalidateLater(30000)
+    usage_live_counts()
+  })
+  output$usage_live <- renderUI({
+    req(usage_open()); invalidateLater(30000)   # also ticks the "For" column
+    usage_live_ui(LIVE_SESSIONS(), live_counts() %||% list(), session$token)
+  })
+  output$usage_updated <- renderText({
+    live_counts(); t <- usage_refreshed()
+    paste0("Live numbers update every 30 s (last ", format(Sys.time(), "%H:%M:%S", tz = "America/Vancouver"), ")",
+           if (!is.null(t)) paste0(" · plots loaded ", format(t, "%H:%M:%S", tz = "America/Vancouver")))
+  })
 
-  output$usage_visits   <- renderPlot({ usage_plots()$visits })
-  output$usage_recent   <- renderPlot({ usage_plots()$recent })
-  output$usage_top      <- renderPlot({ usage_plots()$top    })
-  output$usage_total    <- renderPlot({ usage_plots()$total  })
-  output$usage_features <- renderPlot({ req(usage_event_plots()$features) })
-  output$usage_daily    <- renderPlot({ req(usage_event_plots()$daily) })
-  output$usage_controls <- renderPlot({ req(usage_event_plots()$top) })
-  output$usage_seeko_searches <- renderPlot({ req(usage_event_plots()$seeko_searches) })
-  output$usage_seeko_reports  <- renderPlot({ req(usage_event_plots()$seeko_reports) })
+  usage_plots <- reactive({
+    req(is_admin()); input$usage_refresh
+    p <- suppressWarnings(make_usage_plots())   # ggplot warns about the plotly-only "text" aesthetic
+    usage_refreshed(Sys.time())
+    p
+  })
+  usage_event_plots <- reactive({ req(is_admin()); input$usage_refresh; suppressWarnings(make_usage_event_plots()) })
+
+  output$usage_visits   <- renderPlotly({ usage_plotly(usage_plots()$visits) })
+  output$usage_recent   <- renderPlotly({ usage_plotly(usage_plots()$recent) %>% plotly::layout(showlegend = FALSE) })
+  output$usage_top      <- renderPlotly({ usage_plotly(usage_plots()$top) })
+  output$usage_total    <- renderPlotly({ usage_plotly(usage_plots()$total) })
+  output$usage_features <- renderPlotly({ usage_plotly(req(usage_event_plots()$features)) })
+  output$usage_daily    <- renderPlotly({ usage_plotly(req(usage_event_plots()$daily)) })
+  output$usage_controls <- renderPlotly({ usage_plotly(req(usage_event_plots()$top)) })
+  output$usage_seeko_searches <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_searches)) })
+  output$usage_seeko_reports  <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_reports)) })
 
 }
 

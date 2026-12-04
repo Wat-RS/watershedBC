@@ -134,7 +134,7 @@ shot("sidebar", side, pad = 4, marks = c(
 
 shot("map_controls", union_rect(rect("#toggle_side"), rect("#mymap"), rect("#map_pdf")), pad = 4, marks = c(
   menu = "#toggle_side", zoom = ".leaflet-control-zoom", measure = ".leaflet-control-measure",
-  lidar = "#lidar-control", snow = ".snow-panel", stations = ".stn-panel",
+  lidar = "#lidar-control", snow = ".snow-panel", stations = ".stn-panel", geohazards = ".geo-panel",
   profile = "text:.leaflet-bar a|Profile Tool", groundwater = "text:.leaflet-bar a|Groundwater",
   layers = ".leaflet-control-layers", scale = ".leaflet-control-scale",
   fullscreen = "#map_fullscreen", pdf = "#map_pdf", timelapse = "label:#s2-toggle"))
