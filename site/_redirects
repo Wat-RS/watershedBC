@@ -1,0 +1,3 @@
+# Cloudflare Pages redirects. watershedbc.ca/app opens the Shiny app.
+/app   https://watershed-rs.shinyapps.io/watershedBC/   302
+/app/  https://watershed-rs.shinyapps.io/watershedBC/   302
