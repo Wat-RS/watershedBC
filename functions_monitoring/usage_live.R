@@ -135,5 +135,7 @@ usage_tab_ui <- function() {
       plot("usage_daily", 420),
       plot("usage_controls", 700),
       plot("usage_seeko_searches", 600),
-      plot("usage_seeko_reports", 600))
+      plot("usage_seeko_searches_recent", 600),
+      plot("usage_seeko_reports", 600),
+      plot("usage_seeko_reports_recent", 600))
 }

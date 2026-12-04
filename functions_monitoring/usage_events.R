@@ -154,6 +154,22 @@ make_usage_event_plots <- function(days = 90) {
     WHERE e.ts >= $1 AND e.event = 'seekocat_link' AND e.target <> ''
     GROUP BY 1, 2 ORDER BY sessions DESC LIMIT 25", params = list(since)),
     error = function(e) NULL)   # ecocat_reports missing: functions_sync/load_ecocat.R not run yet
+  # ...and the latest of each (last time each search / report was seen), newest first
+  seeko_q_recent <- dbGetQuery(conn, "
+    SELECT coalesce(nullif(lower(trim(target)), ''), 'author: ' || lower(trim(detail->>'author'))) AS search,
+           max(ts) AS last, count(DISTINCT session_token)::int AS sessions,
+           bool_or((detail->>'n')::int = 0) AS no_results
+    FROM usage_events WHERE ts >= $1 AND event = 'seekocat_search'
+    GROUP BY 1 ORDER BY last DESC LIMIT 25", params = list(since))
+  seeko_r_recent <- tryCatch(dbGetQuery(conn, "
+    SELECT e.target AS report_id, left(coalesce(r.title, ''), 60) AS title,
+           max(e.ts) AS last, count(DISTINCT e.session_token)::int AS sessions
+    FROM usage_events e
+    LEFT JOIN ecocat_reports r ON r.report_id::text = e.target
+    WHERE e.ts >= $1 AND e.event = 'seekocat_link' AND e.target <> ''
+    GROUP BY 1, 2 ORDER BY last DESC LIMIT 25", params = list(since)),
+    error = function(e) NULL)
+  when <- function(t) format(t, "%b %d %H:%M", tz = "America/Vancouver")
 
   sub <- sprintf("Last %d days", days)
   list(
@@ -179,5 +195,16 @@ make_usage_event_plots <- function(days = 90) {
     seeko_reports = if (!is.null(seeko_r) && nrow(seeko_r)) ggplot(seeko_r, aes(sessions, reorder(paste0(report_id, "  ", title), sessions),
                                                                                  text = paste0("<b>", report_id, "</b> ", title, "<br>", sessions, " sessions, ", files, " file opens"))) +
       geom_col(fill = "#0b6a88") + theme_bw() +
-      labs(x = "Sessions", y = "", title = "Seek-o-cat: most opened reports (report page or files)", subtitle = sub))
+      labs(x = "Sessions", y = "", title = "Seek-o-cat: most opened reports (report page or files)", subtitle = sub),
+    seeko_searches_recent = if (nrow(seeko_q_recent)) ggplot(seeko_q_recent, aes(last, reorder(substr(search, 1, 50), as.numeric(last)),
+                                                                                 colour = ifelse(no_results, "No results", "Found reports"),
+                                                                                 text = paste0("<b>", search, "</b><br>last: ", when(last), "<br>",
+                                                                                               sessions, " sessions", ifelse(no_results, "<br>no results", "")))) +
+      geom_point(size = 3) + scale_colour_manual(values = c("Found reports" = "steelblue", "No results" = "#d62728")) +
+      theme_bw() + labs(x = "Last searched", y = "", colour = "", title = "Seek-o-cat: most recent searches", subtitle = sub),
+    seeko_reports_recent = if (!is.null(seeko_r_recent) && nrow(seeko_r_recent)) ggplot(seeko_r_recent, aes(last, reorder(paste0(report_id, "  ", title), as.numeric(last)),
+                                                                                                           text = paste0("<b>", report_id, "</b> ", title, "<br>last: ", when(last),
+                                                                                                                         "<br>", sessions, " sessions"))) +
+      geom_point(size = 3, colour = "#0b6a88") + theme_bw() +
+      labs(x = "Last opened", y = "", title = "Seek-o-cat: most recently opened reports", subtitle = sub))
 }

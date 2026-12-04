@@ -1252,6 +1252,8 @@ server <- function(input, output, session) {
   output$usage_controls <- renderPlotly({ usage_plotly(req(usage_event_plots()$top)) })
   output$usage_seeko_searches <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_searches)) })
   output$usage_seeko_reports  <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_reports)) })
+  output$usage_seeko_searches_recent <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_searches_recent)) })
+  output$usage_seeko_reports_recent  <- renderPlotly({ usage_plotly(req(usage_event_plots()$seeko_reports_recent)) })
 
 }
 
